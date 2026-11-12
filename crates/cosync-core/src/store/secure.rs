@@ -1,0 +1,188 @@
+//! Reading and writing files that hold secrets.
+//!
+//! Two properties matter here:
+//!
+//! * the file must never be readable by other users, not even for the short
+//!   window between creating it and setting its permissions, and
+//! * a crash must never leave a half written key file behind.
+//!
+//! Both are handled by creating a temporary file in the destination directory
+//! with mode `0600`, writing into it, and renaming it over the target. The
+//! rename is atomic within a file system.
+
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::Path;
+
+use crate::store::error::{Result, StoreError};
+
+/// Permissions for a file that holds secret material.
+pub const SECRET_MODE: u32 = 0o600;
+
+/// Permissions for the data directory.
+pub const DIR_MODE: u32 = 0o700;
+
+/// Creates the directory and all its parents, with restrictive permissions.
+///
+/// # Errors
+///
+/// Returns an error when the directory cannot be created.
+pub fn ensure_dir(path: &Path) -> Result<()> {
+    if path.is_dir() {
+        return Ok(());
+    }
+
+    fs::create_dir_all(path).map_err(|source| StoreError::CreateDirectory {
+        path: path.display().to_string(),
+        source,
+    })?;
+
+    // `create_dir_all` honours the process umask, so the mode is set
+    // explicitly afterwards.
+    fs::set_permissions(path, fs::Permissions::from_mode(DIR_MODE)).map_err(|source| {
+        StoreError::Io {
+            path: path.display().to_string(),
+            source,
+        }
+    })?;
+
+    Ok(())
+}
+
+/// Writes a file that holds secret material.
+///
+/// # Errors
+///
+/// Returns an error when the directory or the file cannot be written.
+pub fn write_secret(path: &Path, contents: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        ensure_dir(parent)?;
+    }
+
+    let temporary = path.with_extension("tmp");
+
+    {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(SECRET_MODE)
+            .open(&temporary)
+            .map_err(|source| StoreError::Io {
+                path: temporary.display().to_string(),
+                source,
+            })?;
+
+        file.write_all(contents).map_err(|source| StoreError::Io {
+            path: temporary.display().to_string(),
+            source,
+        })?;
+
+        file.sync_all().map_err(|source| StoreError::Io {
+            path: temporary.display().to_string(),
+            source,
+        })?;
+    }
+
+    // `rename` replaces the target atomically and keeps the permissions of
+    // the file we just wrote.
+    fs::rename(&temporary, path).map_err(|source| StoreError::Io {
+        path: path.display().to_string(),
+        source,
+    })
+}
+
+/// Reads a file that holds secret material.
+///
+/// # Errors
+///
+/// Returns an error when the file cannot be read.
+pub fn read_secret(path: &Path) -> Result<Vec<u8>> {
+    fs::read(path).map_err(|source| StoreError::Io {
+        path: path.display().to_string(),
+        source,
+    })
+}
+
+/// Whether a path exists and is readable.
+///
+/// # Errors
+///
+/// Returns an error when the path cannot be inspected.
+pub fn exists(path: &Path) -> Result<bool> {
+    match fs::metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(StoreError::Io {
+            path: path.display().to_string(),
+            source,
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("cosync-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn secrets_are_written_with_restrictive_permissions() {
+        let dir = temp_dir("perms");
+        let path = dir.join("identity.key");
+
+        write_secret(&path, b"a secret").expect("writes");
+
+        let mode = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(mode, SECRET_MODE, "the file must not be readable by others");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn secrets_round_trip() {
+        let dir = temp_dir("roundtrip");
+        let path = dir.join("identity.key");
+
+        write_secret(&path, b"a secret").expect("writes");
+        assert_eq!(read_secret(&path).expect("reads"), b"a secret");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn writing_replaces_the_previous_contents() {
+        let dir = temp_dir("replace");
+        let path = dir.join("identity.key");
+
+        write_secret(&path, b"first").expect("writes");
+        write_secret(&path, b"second").expect("writes again");
+
+        assert_eq!(read_secret(&path).expect("reads"), b"second");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_temporary_file_does_not_survive() {
+        let dir = temp_dir("temporary");
+        let path = dir.join("identity.key");
+
+        write_secret(&path, b"a secret").expect("writes");
+
+        assert!(!path.with_extension("tmp").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_files_are_reported_as_missing() {
+        let dir = temp_dir("missing");
+        assert!(!exists(&dir.join("nope")).expect("checks"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

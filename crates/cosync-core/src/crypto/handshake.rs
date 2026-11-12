@@ -259,6 +259,29 @@ impl Handshake {
         Ok(())
     }
 
+    /// The peer's device identifier, known as soon as its hello arrived.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the peer's `HELLO` has not arrived yet.
+    pub fn peer_device_id(&self) -> Result<String> {
+        self.peer_hello
+            .as_ref()
+            .map(|hello| hello.device_id.clone())
+            .ok_or_else(|| CryptoError::MalformedHandshake("the peer hello is missing".to_owned()))
+    }
+
+    /// The peer's `HELLO`, once it has arrived.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the peer's `HELLO` has not arrived yet.
+    pub fn peer_hello(&self) -> Result<&Hello> {
+        self.peer_hello
+            .as_ref()
+            .ok_or_else(|| CryptoError::MalformedHandshake("the peer hello is missing".to_owned()))
+    }
+
     /// The handshake transcript.
     ///
     /// # Errors

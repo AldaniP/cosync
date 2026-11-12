@@ -244,6 +244,22 @@ impl Frame {
         self.body
     }
 
+    /// The 12 byte header of a frame with the given body length.
+    ///
+    /// This is what a sealed frame uses as additional data: the receiver
+    /// authenticates the header of the frame it actually received, so the
+    /// sender has to build the header from the *ciphertext* length.
+    #[must_use]
+    pub fn header_for(ptype: PacketType, body_len: usize) -> [u8; HEADER_LEN] {
+        let mut header = [0u8; HEADER_LEN];
+        header[0..4].copy_from_slice(&MAGIC);
+        header[4] = PROTOCOL_VERSION;
+        header[5] = ptype.as_u8();
+        header[6..8].copy_from_slice(&FrameFlags::NONE.bits().to_be_bytes());
+        header[8..12].copy_from_slice(&(body_len as u32).to_be_bytes());
+        header
+    }
+
     /// Serializes the frame into a new buffer.
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {

@@ -22,6 +22,9 @@ use crate::crypto::error::{CryptoError, Result};
 /// Length of the frame header, which is the authenticated data.
 pub const HEADER_LEN: usize = 12;
 
+/// Length of the Poly1305 authentication tag.
+pub const TAG_LEN: usize = 16;
+
 /// Direction label for traffic from the client to the server.
 pub const LABEL_C2S: [u8; 4] = *b"c2s\0";
 

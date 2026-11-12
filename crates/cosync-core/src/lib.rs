@@ -28,7 +28,12 @@
 #![warn(missing_debug_implementations)]
 
 pub mod crypto;
+pub mod device;
 pub mod protocol;
+pub mod store;
+pub mod transport;
 
 pub use crypto::{CryptoError, DeviceIdentity, Handshake, Role, Session};
+pub use device::{DeviceType, PairState, TrustStore, TrustedPeer};
 pub use protocol::{Body, Frame, FrameFlags, Packet, PacketType, ProtocolError};
+pub use transport::{Endpoint, LinkSelector, Scope, TransportId};

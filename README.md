@@ -26,8 +26,8 @@ macOS (menu bar)  <---- E2E encrypted session ---->  Android (Kotlin shell)
 | Milestone | Scope | State |
 |---|---|---|
 | M0 | Workspace, wire format, protocol specification | done |
-| M1 | Core: crypto handshake, trust store, LAN discovery, CLI | in progress |
-| M2 | Clipboard plugin + macOS menu bar app | |
+| M1 | Core: crypto handshake, trust store, LAN discovery, CLI | done |
+| M2 | Clipboard plugin + macOS menu bar app | next |
 | M3 | Share plugin (chunked stream + SHA-256) | |
 | M4 | WAN transport (MQTT relay, LAN to WAN failover) | |
 | M5 | Android shell (JNI, tile, share sheet) | |

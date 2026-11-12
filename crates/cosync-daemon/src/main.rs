@@ -5,23 +5,26 @@
 //! the macOS menu bar app can reuse the exact same core.
 
 mod cli;
+mod run;
 
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
+use cosync_core::device::DeviceType;
 use cosync_core::protocol::{Body, Frame, PacketType, HEADER_LEN, MAX_FRAME_LEN, PROTOCOL_VERSION};
 
 use cli::Command;
 
-fn main() -> ExitCode {
-    if let Err(err) = run() {
+#[tokio::main]
+async fn main() -> ExitCode {
+    if let Err(err) = run().await {
         eprintln!("error: {err:#}");
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
 }
 
-fn run() -> Result<()> {
+async fn run() -> Result<()> {
     let command = cli::parse(std::env::args().skip(1))?;
 
     match command {
@@ -30,15 +33,120 @@ fn run() -> Result<()> {
         }
         Command::Version => cmd_version(),
         Command::Protocol => cmd_protocol(),
+        Command::Id => cmd_id()?,
+        Command::Paths => cmd_paths()?,
+        Command::Trust { args } => cmd_trust(&args)?,
         Command::Frame { args } => cmd_frame(&args)?,
+        Command::Run {
+            name,
+            port,
+            accept_first,
+        } => {
+            let name = name.unwrap_or_else(host_name);
+            run::run(run::Options {
+                name,
+                device_type: DeviceType::Desktop,
+                port,
+                accept_first,
+            })
+            .await?;
+        }
     }
 
     Ok(())
 }
 
+/// The name of this machine, used as the device name by default.
+fn host_name() -> String {
+    std::env::var("HOSTNAME")
+        .ok()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "CoSync".to_owned())
+}
+
 fn cmd_version() {
     println!("cosync {}", env!("CARGO_PKG_VERSION"));
     println!("protocol version: {PROTOCOL_VERSION}");
+}
+
+fn cmd_id() -> Result<()> {
+    let path = cosync_core::store::identity_path()?;
+    let identity = cosync_core::store::load_or_create(&path)?;
+
+    println!("{}", identity.device_id());
+    Ok(())
+}
+
+fn cmd_paths() -> Result<()> {
+    println!("data        {}", cosync_core::store::data_dir()?.display());
+    println!(
+        "identity    {}",
+        cosync_core::store::identity_path()?.display()
+    );
+    println!(
+        "trust store {}",
+        cosync_core::store::trust_store_path()?.display()
+    );
+    Ok(())
+}
+
+fn cmd_trust(args: &[String]) -> Result<()> {
+    let (action, rest) = match args.split_first() {
+        Some((a, r)) => (a.as_str(), r),
+        None => bail!("trust: expected `list` or `remove`\n\n{}", cli::usage()),
+    };
+
+    let path = cosync_core::store::trust_store_path()?;
+    let mut store = cosync_core::device::TrustStore::load(&path)?;
+
+    match action {
+        "list" => {
+            if store.is_empty() {
+                println!("no paired devices");
+                return Ok(());
+            }
+            for peer in store.iter() {
+                println!(
+                    "{}  {:<10}  {:<24}  {}",
+                    peer.device_id,
+                    peer.device_type.as_str(),
+                    peer.name,
+                    paired_ago(peer.paired_at),
+                );
+            }
+        }
+        "remove" => {
+            let device_id = rest.first().context("trust remove: expected a device id")?;
+            if store.unpin(device_id) {
+                store.save(&path)?;
+                println!("removed {device_id}");
+            } else {
+                println!("{device_id} was not paired");
+            }
+        }
+        other => bail!("trust: unknown action {other:?}"),
+    }
+
+    Ok(())
+}
+
+/// Formats a pairing timestamp as a rough age.
+fn paired_ago(timestamp: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let seconds = now.saturating_sub(timestamp);
+    if seconds < 60 {
+        "just now".to_owned()
+    } else if seconds < 3600 {
+        format!("{} min ago", seconds / 60)
+    } else if seconds < 86_400 {
+        format!("{} h ago", seconds / 3600)
+    } else {
+        format!("{} d ago", seconds / 86_400)
+    }
 }
 
 fn cmd_protocol() {

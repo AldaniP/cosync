@@ -11,11 +11,14 @@ CARGO_FLAGS ?= --workspace
 TARGET_DIR ?= target
 
 .DEFAULT_GOAL := help
-.PHONY: help fmt fmt-check lint test check build release clean run sizes
+.PHONY: help fmt fmt-check lint test check build release clean run sizes demo
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
 		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
+
+demo: ## Run two nodes and show them discovering and pairing
+	sh scripts/lan-demo.sh
 
 fmt: ## Format the workspace
 	$(CARGO) fmt --all

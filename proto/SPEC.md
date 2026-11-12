@@ -312,10 +312,22 @@ DATA    { t: "cosync.share.done", id, ok }
 
 | Mechanism | Detail |
 |---|---|
-| Discovery | UDP broadcast on port `17416`, payload `{device_id, pubkey_fp, tcp_port, nonce}` |
-| mDNS | Service `_cosync._udp.local`, TXT records `id`, `name`, `proto` |
+| Discovery | UDP broadcast on port `17416`, payload `{device_id, fingerprint, tcp_port, nonce}` |
 | Link | Direct TCP to the peer's port, then the session handshake |
 | Reconnect | Last known LAN address is probed in parallel with discovery, which keeps reconnects under 50 ms |
+
+Two details matter for correctness:
+
+* The discovery socket uses `SO_REUSEADDR` **and** `SO_REUSEPORT`. Without
+  `SO_REUSEPORT`, a broadcast datagram only reaches one of the sockets bound
+  to the port, so a second instance on the same machine would never see the
+  first one.
+* Exactly one link is kept per peer. The device with the lexicographically
+  smaller identifier opens the connection; the other one waits. If no
+  connection arrives within a few seconds, the waiting device opens it
+  itself. Opening both at once would produce two links, two handshakes and
+  two pairing codes for one peer, and the user would have to confirm the
+  right one.
 
 ### 8.2 WAN *(planned — M4)*
 

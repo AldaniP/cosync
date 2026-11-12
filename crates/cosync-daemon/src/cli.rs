@@ -14,6 +14,24 @@ pub enum Command {
     Version,
     /// Print protocol facts and the known packet types.
     Protocol,
+    /// Print this device's identifier.
+    Id,
+    /// Print where CoSync keeps its data.
+    Paths,
+    /// Inspect or modify the trust store.
+    Trust {
+        /// Arguments after the `trust` verb.
+        args: Vec<String>,
+    },
+    /// Run the headless node.
+    Run {
+        /// The name other devices see.
+        name: Option<String>,
+        /// The TCP port to listen on.
+        port: u16,
+        /// Accept a new peer without asking for a confirmation.
+        accept_first: bool,
+    },
     /// Encode or decode a wire frame.
     Frame {
         /// Arguments after the `frame` verb.
@@ -32,9 +50,24 @@ USAGE:
 COMMANDS:
     version              Print version information
     protocol             Print protocol facts and packet types
+    id                   Print this device's identifier
+    paths                Print where CoSync keeps its data
+    trust <list|remove>  Inspect or modify the trust store
+    run                  Run the headless node
     frame <encode|decode> ...
                          Inspect the wire format
     help                 Print this message
+
+RUN:
+    cosync run [--name NAME] [--port PORT] [--accept-first]
+
+    --name         The name other devices see (default: the host name)
+    --port         The TCP port to listen on (default: a free one)
+    --accept-first Accept a new peer without asking for a confirmation
+
+TRUST:
+    cosync trust list              List the pinned peers
+    cosync trust remove <DEVICE>   Remove the pin for a device
 
 FRAME:
     cosync frame encode <TYPE> [key=value ...]
@@ -63,6 +96,12 @@ where
         "-h" | "--help" | "help" => Ok(Command::Help),
         "-V" | "--version" | "version" => Ok(Command::Version),
         "protocol" => Ok(Command::Protocol),
+        "id" => Ok(Command::Id),
+        "paths" => Ok(Command::Paths),
+        "trust" => Ok(Command::Trust {
+            args: args.collect(),
+        }),
+        "run" => parse_run(args),
         "frame" => Ok(Command::Frame {
             args: args.collect(),
         }),
@@ -74,6 +113,41 @@ where
 #[must_use]
 pub fn usage() -> &'static str {
     USAGE
+}
+
+/// Parses the options of the `run` verb.
+fn parse_run(args: impl Iterator<Item = String>) -> Result<Command> {
+    let mut name = None;
+    let mut port = 0u16;
+    let mut accept_first = false;
+
+    let mut args = args.peekable();
+    while let Some(argument) = args.next() {
+        match argument.as_str() {
+            "--name" => {
+                name = Some(
+                    args.next()
+                        .ok_or_else(|| anyhow::anyhow!("--name needs a value"))?,
+                );
+            }
+            "--port" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("--port needs a value"))?;
+                port = value
+                    .parse::<u16>()
+                    .map_err(|_| anyhow::anyhow!("--port {value} is not a valid port"))?;
+            }
+            "--accept-first" => accept_first = true,
+            other => bail!("run: unknown option {other:?}\n\n{USAGE}"),
+        }
+    }
+
+    Ok(Command::Run {
+        name,
+        port,
+        accept_first,
+    })
 }
 
 #[cfg(test)]
@@ -88,7 +162,58 @@ mod tests {
     fn parses_verbs() {
         assert_eq!(parse(args(&["version"])).unwrap(), Command::Version);
         assert_eq!(parse(args(&["protocol"])).unwrap(), Command::Protocol);
+        assert_eq!(parse(args(&["id"])).unwrap(), Command::Id);
+        assert_eq!(parse(args(&["paths"])).unwrap(), Command::Paths);
         assert_eq!(parse(args(&["help"])).unwrap(), Command::Help);
+    }
+
+    #[test]
+    fn trust_subcommand_keeps_its_arguments() {
+        assert_eq!(
+            parse(args(&["trust", "remove", "abcd"])).unwrap(),
+            Command::Trust {
+                args: args(&["remove", "abcd"])
+            }
+        );
+    }
+
+    #[test]
+    fn run_options_are_parsed() {
+        let command = parse(args(&[
+            "run",
+            "--name",
+            "Alpha",
+            "--port",
+            "1234",
+            "--accept-first",
+        ]))
+        .unwrap();
+
+        assert_eq!(
+            command,
+            Command::Run {
+                name: Some("Alpha".to_owned()),
+                port: 1234,
+                accept_first: true,
+            }
+        );
+    }
+
+    #[test]
+    fn run_defaults_are_sensible() {
+        assert_eq!(
+            parse(args(&["run"])).unwrap(),
+            Command::Run {
+                name: None,
+                port: 0,
+                accept_first: false,
+            }
+        );
+    }
+
+    #[test]
+    fn an_unknown_run_option_is_rejected() {
+        assert!(parse(args(&["run", "--nope"])).is_err());
     }
 
     #[test]
