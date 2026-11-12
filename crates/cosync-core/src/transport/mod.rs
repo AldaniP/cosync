@@ -9,11 +9,13 @@ pub mod error;
 pub mod frame_io;
 pub mod lan;
 pub mod link;
+pub mod wan;
 
 use std::net::SocketAddr;
 
 pub use error::{Result, TransportError};
 pub use link::LinkSelector;
+pub use wan::WanTransport;
 
 /// Which kind of transport an endpoint belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

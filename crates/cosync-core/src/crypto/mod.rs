@@ -18,9 +18,11 @@ pub mod handshake;
 pub mod identity;
 pub mod sas;
 pub mod session;
+pub mod wan;
 
 pub use error::{CryptoError, Result};
 pub use handshake::{Handshake, Hello, IdentityMessage, PinnedPeer};
 pub use identity::DeviceIdentity;
 pub use sas::short_auth_string;
 pub use session::{Role, Session, SessionReceiver, SessionSender};
+pub use wan::{derive_pair_secret, PairSecret, WanHandshake};

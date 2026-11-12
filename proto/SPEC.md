@@ -312,7 +312,7 @@ DATA    { t: "cosync.share.done", id, ok }
 
 ## 8. Transports
 
-### 8.1 LAN *(planned — M1)*
+### 8.1 LAN *(M1)*
 
 | Mechanism | Detail |
 |---|---|
@@ -333,24 +333,86 @@ Two details matter for correctness:
   two pairing codes for one peer, and the user would have to confirm the
   right one.
 
-### 8.2 WAN *(planned — M4)*
+### 8.2 WAN *(M4)*
 
-| Mechanism | Detail |
+The peer is reached through a public MQTT broker over TLS. The broker is a
+pipe, not a participant: it never learns the contents of a message.
+
+| Aspect | Choice |
 |---|---|
-| Transport | MQTT over TLS, port 8883, public broker |
-| Topic | `cosync/v1/box/<blinded>` — see below |
-| Blinded topic | `blinded = hex(HMAC-SHA256(K_pair, "wan-box" || unix_day)[0..16])`, where `K_pair = X25519(sk_A, pk_B)` |
-| Pairing topic | `cosync/v1/pair/<6-digit-code>`, ephemeral, valid for 60 seconds |
+| Brokers | `broker.emqx.io` and `broker.hivemq.com`, both on port 8883. `test.mosquitto.org` is **refused**: it hands a wildcard subscription to every anonymous client, so a stranger could watch every topic that passes through it |
+| Topic | `cosync/v1/box/` + `hex(HMAC-SHA256(K_pair, "cosync-v1/wan-box" \|\| device_id \|\| hour)[0..16])` |
+| Rotation | The topic changes every hour |
+| Direction | Each device publishes on the topic that carries **its own** identifier and subscribes to the topic that carries the **peer's** |
 | Payload | Sealed frames, so the broker sees only ciphertext |
+| Reliability | QoS 1 |
 
-The broker therefore learns neither the device identifiers nor the contents. The
-topic changes every day, which limits the value of any traffic analysis it
-might perform.
+#### The shared secret
 
-`K_pair` only exists after the two devices have been paired, which is why
-first contact over the WAN needs the ephemeral pairing topic.
+`K_pair = X25519(own_static_private, peer_static_public)`. Both devices derive
+it from the keys they pinned when they were paired, so neither has to send it
+and the broker never sees it. It is the root of everything on the WAN path:
+the topic comes from it, and the hello is sealed with it.
 
-### 8.3 Link selection *(planned — M4)*
+#### The handshake
+
+The LAN handshake cannot be reused here. It exchanges the ephemeral public
+keys in the clear, and a relay that sees both of them can compute the session
+key itself, which would end the end to end encryption.
+
+So the relay handshake works the other way round. Both devices already know
+`K_pair`, so the ephemeral key is exchanged **sealed under `K_pair`**:
+
+```
+HELLO {
+  salt:        bstr(16),   // random, makes the hello unique
+  sealed:      bstr(...),  // ChaCha20-Poly1305 under a key from K_pair
+}
+
+sealed = {
+  sender_id:   32 bytes,
+  ephemeral:   32 bytes,   // X25519 public key
+  timestamp:   u64,        // unix seconds, +/- 30 minutes
+  caps_in:     [text],     // the plugin packet types the sender receives
+  caps_out:    [text],     // and the ones it sends
+}
+```
+
+* The relay cannot read the ephemeral key, so it cannot compute the session
+  key and cannot read the traffic.
+* The relay cannot forge a hello, because it does not know `K_pair`.
+* The relay cannot compute the pairing code, because that also comes from
+  `K_pair`.
+* The ephemeral key still contributes to the session keys, so the session keeps
+  forward secrecy: stealing `K_pair` later does not reveal an old session.
+
+The session keys are then derived as usual, with `K_pair` and the ephemeral
+agreement mixed in.
+
+#### One topic per direction
+
+A broker delivers a published message to every subscriber of the topic,
+including the publisher. If both devices shared one topic, each would receive
+its own frames, and the frame counter would run ahead on the wrong side, so
+every real frame would fail to decrypt. Giving each device its own topic
+removes the echo entirely.
+
+The same thing happens across brokers: a message is published to every broker,
+so the peer receives one copy per broker. The copies are identical, and the
+second one would move the receive counter past the frame that follows it.
+Copies are therefore spotted by their fingerprint and dropped.
+
+#### The ladder
+
+```
+1. LAN direct TCP        <- always tried first
+2. WAN relay             <- the peer is still reachable without a local network
+```
+
+Both links are kept warm at the same time, so the switch does not have to wait
+for a connection to be set up. The local link always wins while it is healthy.
+
+### 8.3 Link selection *(M4)*
 
 ```
 cost(link) = base_cost(scope) + rtt_ms / 20 + staleness_penalty

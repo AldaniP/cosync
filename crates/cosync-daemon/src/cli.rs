@@ -31,6 +31,8 @@ pub enum Command {
         port: u16,
         /// Accept a new peer without asking for a confirmation.
         accept_first: bool,
+        /// Whether the local network may be used.
+        use_lan: bool,
         /// A file to use as the clipboard.
         clipboard: Option<String>,
     },
@@ -61,12 +63,13 @@ COMMANDS:
     help                 Print this message
 
 RUN:
-    cosync run [--name NAME] [--port PORT] [--accept-first] [--clipboard FILE]
+    cosync run [--name NAME] [--port PORT] [--accept-first] [--clipboard FILE] [--no-lan]
 
     --name         The name other devices see (default: the host name)
     --port         The TCP port to listen on (default: a free one)
     --accept-first Accept a new peer without asking for a confirmation
     --clipboard    A file to use as the clipboard
+    --no-lan       Do not use the local network, reach peers through the relay
 
 TRUST:
     cosync trust list              List the pinned peers
@@ -124,6 +127,7 @@ fn parse_run(args: impl Iterator<Item = String>) -> Result<Command> {
     let mut port = 0u16;
     let mut accept_first = false;
     let mut clipboard: Option<String> = None;
+    let mut use_lan = true;
 
     let mut args = args.peekable();
     while let Some(argument) = args.next() {
@@ -143,6 +147,7 @@ fn parse_run(args: impl Iterator<Item = String>) -> Result<Command> {
                     .map_err(|_| anyhow::anyhow!("--port {value} is not a valid port"))?;
             }
             "--accept-first" => accept_first = true,
+            "--no-lan" => use_lan = false,
             "--clipboard" => {
                 clipboard = Some(
                     args.next()
@@ -158,6 +163,7 @@ fn parse_run(args: impl Iterator<Item = String>) -> Result<Command> {
         port,
         accept_first,
         clipboard,
+        use_lan,
     })
 }
 
@@ -207,6 +213,7 @@ mod tests {
                 port: 1234,
                 accept_first: true,
                 clipboard: None,
+                use_lan: true,
             }
         );
     }
@@ -220,6 +227,7 @@ mod tests {
                 port: 0,
                 accept_first: false,
                 clipboard: None,
+                use_lan: true,
             }
         );
     }

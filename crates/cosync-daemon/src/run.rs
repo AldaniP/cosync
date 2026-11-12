@@ -29,6 +29,8 @@ pub struct Options {
     ///
     /// This is what the automated tests use. A real installation always asks.
     pub accept_first: bool,
+    /// Whether the local network may be used.
+    pub use_lan: bool,
     /// A file to use as the clipboard.
     ///
     /// The daemon has no user interface, so it cannot reach the system
@@ -47,6 +49,7 @@ pub async fn run(options: Options) -> Result<()> {
         device_type: options.device_type,
         port: options.port,
         accept_first: options.accept_first,
+        use_lan: options.use_lan,
     });
 
     if let Some(path) = &options.clipboard {

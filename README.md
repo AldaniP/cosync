@@ -29,7 +29,7 @@ macOS (menu bar)  <---- E2E encrypted session ---->  Android (Kotlin shell)
 | M1 | Core: crypto handshake, trust store, LAN discovery, CLI | done |
 | M2 | Clipboard plugin + macOS menu bar app | done |
 | M3 | Share plugin (chunked stream + SHA-256) | next |
-| M4 | WAN transport (MQTT relay, LAN to WAN failover) | |
+| M4 | WAN transport (MQTT relay, LAN to WAN failover) | done |
 | M5 | Android shell (JNI, tile, share sheet) | |
 | M6 | Notification plugin (mirror + reply) | |
 | M7 | Packaging, ad-hoc signing, size budget | |
@@ -87,12 +87,19 @@ kilobytes and the dependency set at three crates.
 ## Trying it out
 
 ```sh
-make demo
+make demo    # two nodes on the local network
+make wan-demo  # the same two nodes, with the local network switched off
 ```
 
-starts two nodes on one machine, has them find each other, pair, and pass a
-clipboard value across in both directions. The clipboard is a file, so the
-two instances have separate clipboards.
+`make demo` starts two nodes on one machine, has them find each other, pair,
+and pass a clipboard value across in both directions. The clipboard is a file,
+so the two instances have separate clipboards.
+
+`make wan-demo` pairs the two nodes over the local network first, then
+restarts them with the local network switched off. They find each other
+through a public MQTT broker, and the value still crosses encrypted. The
+broker sees a topic name it cannot link to a device and a payload it cannot
+read.
 
 ## Licence
 

@@ -58,6 +58,25 @@ getrandom = "0.4"
 hmac = "0.13"
 blake3 = "1"
 
+# The WAN transport. `use-rustls-no-provider` keeps the cryptography
+# provider out of rumqttc's hands, so we can pick `ring`: the default
+# provider of rustls is `aws-lc-rs`, which needs cmake, and cmake is not
+# installed on the development machine.
+rumqttc = { version = "0.25", default-features = false, features = [
+    "use-rustls-no-provider",
+] }
+tokio-rustls = { version = "0.26", default-features = false, features = [
+    "ring",
+    "tls12",
+    "logging",
+] }
+rustls = { version = "0.23", default-features = false, features = [
+    "ring",
+    "std",
+    "tls12",
+    "logging",
+] }
+
 # Networking helpers (kept deliberately tiny).
 if-addrs = "0.13"
 socket2 = "0.6"

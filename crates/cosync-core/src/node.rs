@@ -33,7 +33,10 @@ use crate::store::{identity_path, load_or_create, trust_store_path};
 use crate::transport::error::{Result, TransportError};
 use crate::transport::lan::discovery::{broadcast_addresses, Announcement, Discovery};
 use crate::transport::lan::{Link, LinkReader, LinkWriter};
-use crate::transport::Capabilities;
+use crate::transport::wan::broker::Broker;
+use crate::transport::wan::session::WanSession;
+use crate::transport::wan::WanTransport;
+use crate::transport::{Capabilities, Scope};
 
 /// How often the node announces itself.
 const ANNOUNCE_INTERVAL: Duration = Duration::from_secs(3);
@@ -43,6 +46,15 @@ const PING_INTERVAL: Duration = Duration::from_secs(5);
 
 /// How often the plugins are asked whether something changed locally.
 const POLL_INTERVAL: Duration = Duration::from_millis(400);
+
+/// How often a hello is published to look for a peer on the relay.
+const WAN_HELLO_INTERVAL: Duration = Duration::from_secs(3);
+
+/// The brokers the relay uses.
+///
+/// They are used in turn and every message goes to both, so a peer finds the
+/// other one no matter which broker each of them ended up on.
+const WAN_BROKERS: [Broker; 2] = crate::transport::wan::broker::DEFAULT_BROKERS;
 
 /// How long we wait for the peer to connect to us before we do it ourselves.
 ///
@@ -64,6 +76,12 @@ pub struct NodeConfig {
     ///
     /// This is what the automated tests use. A real installation always asks.
     pub accept_first: bool,
+    /// Whether the local network may be used.
+    ///
+    /// Turning this off makes the node reach its peers through the relay only,
+    /// which is how the relay path is tested and how a user keeps the
+    /// traffic off a network they do not trust.
+    pub use_lan: bool,
 }
 
 impl Default for NodeConfig {
@@ -73,6 +91,7 @@ impl Default for NodeConfig {
             device_type: DeviceType::Unknown,
             port: 0,
             accept_first: false,
+            use_lan: true,
         }
     }
 }
@@ -310,12 +329,103 @@ struct PendingLink {
     peer: PeerDevice,
 }
 
+/// How a peer is reached right now.
+///
+/// A peer can be reachable both ways at the same time: directly over the
+/// local network, and through the relay. Both are kept, and the link selector
+/// decides which one to use.
+#[derive(Default)]
+struct PeerLinks {
+    /// The direct connection, when both devices are on the same network.
+    lan: Option<LinkWriter>,
+    /// Whether the relay session is up.
+    wan: bool,
+}
+
+impl PeerLinks {
+    /// The scope of the best link.
+    ///
+    /// A local link always wins over the relay, which is the whole point of
+    /// the ladder: when both devices share a network the traffic stays
+    /// inside it.
+    fn scope(&self) -> Scope {
+        if self.lan.is_some() {
+            Scope::Local
+        } else {
+            Scope::Internet
+        }
+    }
+
+    /// Whether the peer can be reached at all.
+    fn is_reachable(&self) -> bool {
+        self.lan.is_some() || self.wan
+    }
+}
+
+/// A relay session and the publisher it uses.
+#[derive(Debug)]
+struct WanHandle {
+    publisher: crate::transport::wan::WanPublisher,
+    session: WanSession,
+}
+
+/// Sends a packet to a peer over the best link it has.
+///
+/// The local network comes first. The relay is only used when there is no
+/// direct connection, which happens when the two devices are on different
+/// networks.
+async fn send_to(
+    links: &mut HashMap<String, PeerLinks>,
+    wan_sessions: &mut HashMap<String, WanHandle>,
+    device_id: &str,
+    packet: &Packet,
+) -> Result<()> {
+    let Some(peer) = links.get_mut(device_id) else {
+        return Err(TransportError::Unexpected(format!(
+            "{device_id} is not connected"
+        )));
+    };
+
+    // The ladder: the local network first, the relay second.
+    match peer.scope() {
+        Scope::Local => {
+            if let Some(writer) = peer.lan.as_mut() {
+                return writer.send(packet).await;
+            }
+        }
+        Scope::Internet => {}
+    }
+
+    if peer.wan {
+        let Some(handle) = wan_sessions.get_mut(device_id) else {
+            return Err(TransportError::Unexpected(
+                "the relay session is missing".to_owned(),
+            ));
+        };
+        let bytes = handle.session.seal(packet)?;
+        return handle
+            .publisher
+            .publish(&handle.session.publish_topic(), bytes);
+    }
+
+    // The relay is not up yet, but there is a direct connection.
+    if let Some(writer) = peer.lan.as_mut() {
+        return writer.send(packet).await;
+    }
+
+    Err(TransportError::Unexpected(format!(
+        "{device_id} is not connected"
+    )))
+}
+
 /// Messages the node's own tasks send to the main loop.
 enum Internal {
     Accepted(Box<Link>, Option<String>),
     Discovered(SocketAddr, Announcement),
     Packet(String, Packet),
     LinkClosed(String),
+    /// A message that arrived through the relay.
+    WanMessage(String, Vec<u8>),
 }
 
 /// The result of trying to reach a peer.
@@ -346,20 +456,31 @@ async fn run(
         outgoing: registry.capabilities_out(),
     });
 
-    let listener = match TcpListener::bind(("0.0.0.0", config.port)).await {
-        Ok(listener) => listener,
-        Err(error) => {
-            let _ = events_tx.send(NodeEvent::Notice(format!(
-                "could not open the TCP listener: {error}"
-            )));
-            return;
+    let listener = if config.use_lan {
+        match TcpListener::bind(("0.0.0.0", config.port)).await {
+            Ok(listener) => Some(listener),
+            Err(error) => {
+                let _ = events_tx.send(NodeEvent::Notice(format!(
+                    "could not open the TCP listener: {error}"
+                )));
+                return;
+            }
         }
+    } else {
+        None
     };
 
-    let tcp_port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
-    let _ = events_tx.send(NodeEvent::Notice(format!(
-        "listening on TCP port {tcp_port}"
-    )));
+    let tcp_port = listener
+        .as_ref()
+        .and_then(|listener| listener.local_addr().ok())
+        .map(|address| address.port())
+        .unwrap_or(0);
+
+    let _ = events_tx.send(NodeEvent::Notice(if config.use_lan {
+        format!("listening on TCP port {tcp_port}")
+    } else {
+        "the local network is switched off".to_owned()
+    }));
 
     let discovery = match Discovery::bind() {
         Ok(discovery) => Arc::new(discovery),
@@ -374,7 +495,7 @@ async fn run(
     let (internal_tx, mut internal_rx) = mpsc::unbounded_channel::<Internal>();
 
     // Accept incoming connections.
-    {
+    if let Some(listener) = listener {
         let internal_tx = internal_tx.clone();
         let identity = identity.clone();
         let trust = trust.clone();
@@ -417,7 +538,7 @@ async fn run(
     }
 
     // Listen for announcements.
-    {
+    if config.use_lan {
         let internal_tx = internal_tx.clone();
         let identity = identity.clone();
         let discovery = Arc::clone(&discovery);
@@ -440,7 +561,7 @@ async fn run(
     }
 
     // Announce ourselves.
-    {
+    if config.use_lan {
         let identity = identity.clone();
         let discovery = Arc::clone(&discovery);
 
@@ -457,15 +578,70 @@ async fn run(
         });
     }
 
-    let mut links: HashMap<String, LinkWriter> = HashMap::new();
+    let mut links: HashMap<String, PeerLinks> = HashMap::new();
     let mut pending: HashMap<String, PendingLink> = HashMap::new();
     let mut waiting: HashMap<String, (SocketAddr, Instant)> = HashMap::new();
     let mut known: Vec<PeerDevice> = Vec::new();
+
+    // The relay sessions, one for every peer we have paired with. They are
+    // kept warm even while the local network is working, so the switch to the
+    // relay does not have to wait for a connection to be set up.
+    let mut wan_sessions: HashMap<String, WanHandle> = HashMap::new();
+
+    match WanTransport::connect(&WAN_BROKERS, &identity.device_id()) {
+        Ok(mut transport) => {
+            let publisher = transport.publisher();
+
+            // Every peer we have paired with gets a relay session. They are
+            // kept warm even while the local network works, so the switch to
+            // the relay does not have to wait for a connection.
+            for peer in trust.iter() {
+                let Ok(pair) = identity.pair_secret(&peer.agreement_public) else {
+                    continue;
+                };
+                let Ok(session) = WanSession::new(
+                    pair,
+                    &identity.device_id(),
+                    &peer.device_id,
+                    &peer.name,
+                    registry.capabilities_in(),
+                    registry.capabilities_out(),
+                ) else {
+                    continue;
+                };
+
+                let _ = publisher.subscribe(&session.subscribe_topic());
+                wan_sessions.insert(
+                    peer.device_id.clone(),
+                    WanHandle {
+                        publisher: publisher.clone(),
+                        session,
+                    },
+                );
+            }
+
+            // Read whatever arrives through the relay.
+            {
+                let internal_tx = internal_tx.clone();
+                tokio::spawn(async move {
+                    while let Ok((topic, payload)) = transport.recv().await {
+                        let _ = internal_tx.send(Internal::WanMessage(topic, payload));
+                    }
+                });
+            }
+        }
+        Err(error) => {
+            let _ = events_tx.send(NodeEvent::Notice(format!(
+                "the relay is not available: {error}"
+            )));
+        }
+    }
 
     let mut ticker = tokio::time::interval(POLL_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     let mut next_ping = Instant::now() + PING_INTERVAL;
+    let mut next_hello = Instant::now() + WAN_HELLO_INTERVAL;
 
     loop {
         tokio::select! {
@@ -474,14 +650,10 @@ async fn run(
             Some(command) = commands_rx.recv() => {
                 match command {
                     NodeCommand::Send { device_id, packet } => {
-                        if let Some(writer) = links.get_mut(&device_id) {
-                            if let Err(error) = writer.send(&packet).await {
-                                tracing::debug!("could not send to {device_id}: {error}");
-                            }
-                        } else {
-                            let _ = events_tx.send(NodeEvent::Notice(format!(
-                                "{device_id} is not connected"
-                            )));
+                        if let Err(error) =
+                            send_to(&mut links, &mut wan_sessions, &device_id, &packet).await
+                        {
+                            tracing::debug!("could not send to {device_id}: {error}");
                         }
                     }
                     NodeCommand::ConfirmPairing { device_id } => {
@@ -509,10 +681,10 @@ async fn run(
             Some(command) = plugin_rx.recv() => {
                 match command {
                     PluginCommand::Send { device_id, packet } => {
-                        if let Some(writer) = links.get_mut(&device_id) {
-                            if let Err(error) = writer.send(&packet).await {
-                                tracing::debug!("a plugin could not send to {device_id}: {error}");
-                            }
+                        if let Err(error) =
+                            send_to(&mut links, &mut wan_sessions, &device_id, &packet).await
+                        {
+                            tracing::debug!("a plugin could not send to {device_id}: {error}");
                         }
                     }
                     PluginCommand::Pin { device_id } => {
@@ -639,11 +811,85 @@ async fn run(
                             }
                         }
                     }
+                    Internal::WanMessage(topic, payload) => {
+                        // Find the session this message belongs to.
+                        let Some(wan_device_id) = wan_sessions
+                            .keys()
+                            .find(|id| {
+                                wan_sessions
+                                    .get(*id)
+                                    .is_some_and(|handle| {
+                                        handle.session.subscribe_topic() == topic
+                                    })
+                            })
+                            .cloned()
+                        else {
+                            continue;
+                        };
+
+                        let Some(handle) = wan_sessions.get_mut(&wan_device_id) else {
+                            continue;
+                        };
+
+                        let was_established = handle.session.is_established();
+                        let sender_id = wan_device_id.clone();
+
+                        match handle.session.handle(&payload) {
+                            Ok(Some(packet)) => {
+                                let _ = internal_tx.send(Internal::Packet(sender_id, packet));
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                tracing::debug!("a relay message was refused: {error}");
+                            }
+                        }
+
+                        // The peer has been found: the relay link becomes
+                        // usable, and the local link is kept as well so the
+                        // faster one wins.
+                        if !was_established && handle.session.is_established() {
+                            tracing::debug!(
+                                "relay session up: role={:?} keys={} peer={}",
+                                handle.session.role(),
+                                handle.session.key_fingerprint(),
+                                wan_device_id,
+                            );
+                            let peer = PeerDevice::new(
+                                &wan_device_id,
+                                handle.session.peer_name(),
+                                crate::device::DeviceType::Unknown,
+                                [0; 32],
+                                [0; 32],
+                                handle.session.peer_capabilities_in(),
+                                handle.session.peer_capabilities_out(),
+                            )
+                            .with_scope(Scope::Internet);
+
+                            links.entry(wan_device_id.clone()).or_default().wan = true;
+
+                            if !known.iter().any(|p| p.device_id == wan_device_id) {
+                                known.push(peer.clone());
+                                set_peers(&peers, &known);
+                            }
+
+                            let _ = events_tx.send(NodeEvent::PeerConnected(peer));
+                        }
+                    }
                     Internal::LinkClosed(device_id) => {
-                        links.remove(&device_id);
-                        known.retain(|peer| peer.device_id != device_id);
-                        set_peers(&peers, &known);
-                        let _ = events_tx.send(NodeEvent::PeerDisconnected { device_id });
+                        // The direct connection is gone. The relay session
+                        // stays up, so the peer is still reachable.
+                        let mut gone = false;
+                        if let Some(peer) = links.get_mut(&device_id) {
+                            peer.lan = None;
+                            gone = !peer.is_reachable();
+                        }
+
+                        if gone {
+                            links.remove(&device_id);
+                            known.retain(|peer| peer.device_id != device_id);
+                            set_peers(&peers, &known);
+                            let _ = events_tx.send(NodeEvent::PeerDisconnected { device_id });
+                        }
                     }
                 }
             }
@@ -652,6 +898,24 @@ async fn run(
                 // Let the plugins look at the local state.
                 let sender = PluginSender::channel(plugin_tx.clone());
                 registry.poll(&sender, &known);
+
+                // Look for the peers on the relay, and keep the sessions
+                // alive. The hello is published a few times a second, which
+                // is enough to find a peer within a moment without being a
+                // burden on the broker.
+                if Instant::now() >= next_hello {
+                    next_hello = Instant::now() + WAN_HELLO_INTERVAL;
+                    for handle in wan_sessions.values_mut() {
+                        if handle.session.is_established() {
+                            continue;
+                        }
+                        if let Ok(hello) = handle.session.hello() {
+                            let _ = handle
+                                .publisher
+                                .publish(&handle.session.publish_topic(), hello);
+                        }
+                    }
+                }
 
                 // Peers that never connected to us: do it ourselves.
                 let overdue: Vec<(String, SocketAddr)> = waiting
@@ -688,10 +952,18 @@ async fn run(
                 // Keepalive.
                 if Instant::now() >= next_ping {
                     next_ping = Instant::now() + PING_INTERVAL;
-                    for writer in links.values_mut() {
+                    let device_ids: Vec<String> = links.keys().cloned().collect();
+                    for device_id in device_ids {
                         let mut packet = Packet::new(PacketType::Ping);
                         packet.body_mut().insert_u64("at", now_millis());
-                        if let Err(error) = writer.send(&packet).await {
+                        if let Err(error) = send_to(
+                            &mut links,
+                            &mut wan_sessions,
+                            &device_id,
+                            &packet,
+                        )
+                        .await
+                        {
                             tracing::debug!("could not send a keepalive: {error}");
                         }
                     }
@@ -729,7 +1001,7 @@ fn confirm_pairing(
     pending: &mut HashMap<String, PendingLink>,
     trust: &mut TrustStore,
     trust_path: &Path,
-    links: &mut HashMap<String, LinkWriter>,
+    links: &mut HashMap<String, PeerLinks>,
     known: &mut Vec<PeerDevice>,
     peers: &Arc<Mutex<Vec<PeerDevice>>>,
     events_tx: &mpsc::UnboundedSender<NodeEvent>,
@@ -747,7 +1019,7 @@ fn confirm_pairing(
     }
 
     known.push(peer.clone());
-    links.insert(device_id.to_owned(), entry.writer);
+    links.entry(device_id.to_owned()).or_default().lan = Some(entry.writer);
     set_peers(peers, known);
 
     let _ = events_tx.send(NodeEvent::Paired {
@@ -767,7 +1039,7 @@ fn settle(
     config: &NodeConfig,
     trust: &mut TrustStore,
     trust_path: &Path,
-    links: &mut HashMap<String, LinkWriter>,
+    links: &mut HashMap<String, PeerLinks>,
     pending: &mut HashMap<String, PendingLink>,
     known: &mut Vec<PeerDevice>,
     peers: &Arc<Mutex<Vec<PeerDevice>>>,
@@ -809,7 +1081,7 @@ fn settle(
     }
 
     known.push(peer.clone());
-    links.insert(peer.device_id.clone(), writer);
+    links.entry(peer.device_id.clone()).or_default().lan = Some(writer);
     set_peers(peers, known);
     let _ = events_tx.send(NodeEvent::PeerConnected(peer));
 }

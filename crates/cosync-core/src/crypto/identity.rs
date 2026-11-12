@@ -31,6 +31,7 @@ pub struct DeviceIdentity {
     master_seed: [u8; MASTER_SEED_LEN],
     signing: SigningKey,
     agreement: StaticSecret,
+    agreement_private: [u8; 32],
 }
 
 impl std::fmt::Debug for DeviceIdentity {
@@ -65,6 +66,7 @@ impl DeviceIdentity {
             master_seed: seed,
             signing: SigningKey::from_bytes(&signing_seed),
             agreement: StaticSecret::from(agreement_seed),
+            agreement_private: agreement_seed,
         }
     }
 
@@ -94,6 +96,22 @@ impl DeviceIdentity {
     #[must_use]
     pub fn device_id(&self) -> String {
         device_id_for(&self.signing_public())
+    }
+
+    /// Derives the secret a pair of devices shares.
+    ///
+    /// The secret is what the relay sessions are built on: the topic they
+    /// talk on and the key their hellos are sealed with both come from it,
+    /// and the relay never learns it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the peer key is degenerate.
+    pub fn pair_secret(
+        &self,
+        peer_agreement_public: &[u8; 32],
+    ) -> Result<crate::crypto::wan::PairSecret> {
+        crate::crypto::wan::derive_pair_secret(&self.agreement_private, peer_agreement_public)
     }
 
     /// Signs a message with the Ed25519 key.

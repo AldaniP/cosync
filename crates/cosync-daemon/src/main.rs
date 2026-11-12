@@ -17,6 +17,8 @@ use cli::Command;
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    init_logging();
+
     if let Err(err) = run().await {
         eprintln!("error: {err:#}");
         return ExitCode::FAILURE;
@@ -42,6 +44,7 @@ async fn run() -> Result<()> {
             port,
             accept_first,
             clipboard,
+            use_lan,
         } => {
             let name = name.unwrap_or_else(host_name);
             run::run(run::Options {
@@ -50,12 +53,36 @@ async fn run() -> Result<()> {
                 port,
                 accept_first,
                 clipboard: clipboard.map(std::path::PathBuf::from),
+                use_lan,
             })
             .await?;
         }
     }
 
     Ok(())
+}
+
+/// Sets up the log output.
+///
+/// The level comes from `COSYNC_LOG` and defaults to `info`.
+fn init_logging() {
+    use tracing_subscriber::filter::LevelFilter;
+
+    let level = std::env::var("COSYNC_LOG").unwrap_or_else(|_| "info".to_owned());
+    let filter = match level.to_ascii_lowercase().as_str() {
+        "trace" => LevelFilter::TRACE,
+        "debug" => LevelFilter::DEBUG,
+        "warn" => LevelFilter::WARN,
+        "error" => LevelFilter::ERROR,
+        "off" => LevelFilter::OFF,
+        _ => LevelFilter::INFO,
+    };
+
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(filter)
+        .with_target(false)
+        .with_writer(std::io::stderr)
+        .try_init();
 }
 
 /// The name of this machine, used as the device name by default.

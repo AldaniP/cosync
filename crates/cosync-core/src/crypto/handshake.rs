@@ -372,7 +372,7 @@ impl Handshake {
     #[must_use]
     pub fn role(&self) -> Role {
         match self.peer_hello.as_ref() {
-            Some(peer) if peer.device_id < self.local_hello.device_id => Role::Client,
+            Some(peer) if self.local_hello.device_id < peer.device_id => Role::Client,
             _ => Role::Server,
         }
     }

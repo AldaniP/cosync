@@ -11,7 +11,7 @@ CARGO_FLAGS ?= --workspace
 TARGET_DIR ?= target
 
 .DEFAULT_GOAL := help
-.PHONY: help fmt fmt-check lint test check build release clean run sizes demo
+.PHONY: help fmt fmt-check lint test check build release clean run sizes demo wan-demo
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -19,6 +19,9 @@ help: ## Show this help
 
 demo: ## Run two nodes and show them discovering and pairing
 	sh scripts/lan-demo.sh
+
+wan-demo: ## Run two nodes with the local network off, over the relay
+	sh scripts/wan-demo.sh
 
 fmt: ## Format the workspace
 	$(CARGO) fmt --all

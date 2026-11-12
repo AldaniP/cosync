@@ -158,6 +158,12 @@ impl Session {
 }
 
 impl SessionSender {
+    /// The key, for diagnostics.
+    #[must_use]
+    pub fn key(&self) -> [u8; 32] {
+        self.key
+    }
+
     /// Seals a frame.
     ///
     /// `header` is the 12 byte frame header, which is authenticated as
@@ -189,6 +195,12 @@ impl SessionSender {
 }
 
 impl SessionReceiver {
+    /// The key, for diagnostics.
+    #[must_use]
+    pub fn key(&self) -> [u8; 32] {
+        self.key
+    }
+
     /// Opens a frame.
     ///
     /// The receive counter advances even when the frame fails to decrypt, so

@@ -1,6 +1,7 @@
 //! A peer we are connected to.
 
 use crate::device::DeviceType;
+use crate::transport::Scope;
 
 /// What we know about a peer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +20,8 @@ pub struct PeerDevice {
     pub capabilities_in: Vec<String>,
     /// The plugin packet types the peer can send.
     pub capabilities_out: Vec<String>,
+    /// How the peer is reached: inside the local network or through the relay.
+    pub scope: Scope,
 }
 
 impl PeerDevice {
@@ -41,7 +44,15 @@ impl PeerDevice {
             agreement_public,
             capabilities_in,
             capabilities_out,
+            scope: Scope::Local,
         }
+    }
+
+    /// Records how the peer is reached.
+    #[must_use]
+    pub fn with_scope(mut self, scope: Scope) -> Self {
+        self.scope = scope;
+        self
     }
 
     /// Whether the peer can receive the given packet type.

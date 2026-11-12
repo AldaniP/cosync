@@ -69,6 +69,7 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
         device_type: DeviceType::Desktop,
         port: 0,
         accept_first: false,
+        use_lan: true,
     });
     builder = builder.plugin(Box::new(ClipboardPlugin::new(plugin_clipboard)));
 
