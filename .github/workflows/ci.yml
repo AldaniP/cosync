@@ -102,11 +102,19 @@ jobs:
         run: |
           cd android
           gradle assembleRelease
-      - name: Upload Android artifacts
+          mkdir -p ../dist
+          cp app/build/outputs/apk/release/*.apk ../dist/cosync-release.apk
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: cosync-android-apk
+          path: dist/cosync-release.apk
+          if-no-files-found: error
+      - name: Upload Android full bundle
         uses: actions/upload-artifact@v4
         with:
           name: cosync-android-arm64
           path: |
             android/app/src/main/jniLibs/arm64-v8a/libcosync_core.so
-            android/app/build/outputs/apk/release/*.apk
+            dist/cosync-release.apk
           if-no-files-found: warn

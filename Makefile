@@ -55,6 +55,9 @@ run: ## Run the CLI
 package-macos: ## Package macOS Menu Bar into minimal .app bundle with ad-hoc signing
 	sh scripts/package-macos.sh
 
+download-apk: ## Download the compiled release APK directly from GitHub Actions CI
+	bash scripts/download-apk.sh
+
 sizes: ## Report binary sizes and the size of the build cache
 	@echo "== binaries =="
 	@ls -lh $(TARGET_DIR)/release/cosync $(TARGET_DIR)/release/cosync-macos 2>/dev/null \
