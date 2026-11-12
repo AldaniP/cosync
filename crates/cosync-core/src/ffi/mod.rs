@@ -16,6 +16,7 @@ use jni::EnvUnowned;
 use crate::device::DeviceType;
 use crate::node::{Node, NodeConfig, NodeEvent};
 use crate::plugin::clipboard::{ClipboardAccess, ClipboardPlugin, CLIPBOARD_SET};
+use crate::plugin::notification::{NotificationEvent, NotificationPayload, NotificationPlugin};
 use crate::plugin::share::{ShareEvent, SharePlugin};
 use crate::protocol::Packet;
 use crate::store::load_or_create;
@@ -66,8 +67,10 @@ struct AndroidNodeState {
     node: Mutex<Option<Node>>,
     clipboard: Arc<MemoryClipboard>,
     share: SharePlugin,
+    notification: NotificationPlugin,
     events_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<NodeEvent>>>,
     share_rx: Mutex<Option<tokio::sync::broadcast::Receiver<ShareEvent>>>,
+    notification_rx: Mutex<Option<tokio::sync::broadcast::Receiver<NotificationEvent>>>,
 }
 
 static NODE_STATE: OnceLock<AndroidNodeState> = OnceLock::new();
@@ -106,6 +109,8 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
             let clipboard = Arc::new(MemoryClipboard::new());
             let share = SharePlugin::new(PathBuf::from(download_dir_str));
             let share_rx = share.subscribe();
+            let notification = NotificationPlugin::new();
+            let notification_rx = notification.subscribe();
 
             let config = NodeConfig {
                 name: name_str,
@@ -117,11 +122,13 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
 
             let clipboard_clone = Arc::clone(&clipboard);
             let share_clone = share.clone();
+            let notification_clone = notification.clone();
 
             let (node, events_rx) = match runtime.block_on(async {
                 let builder = Node::builder(config)
                     .plugin(Box::new(ClipboardPlugin::new(clipboard_clone)))
-                    .plugin(Box::new(share_clone));
+                    .plugin(Box::new(share_clone))
+                    .plugin(Box::new(notification_clone));
                 let mut started = builder.start().await.ok()?;
                 let events = started.take_events()?;
                 Some((started, events))
@@ -135,8 +142,10 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
                 node: Mutex::new(Some(node)),
                 clipboard,
                 share,
+                notification,
                 events_rx: Mutex::new(Some(events_rx)),
                 share_rx: Mutex::new(Some(share_rx)),
+                notification_rx: Mutex::new(Some(notification_rx)),
             };
 
             let _ = NODE_STATE.set(state);
@@ -244,6 +253,42 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePollEvent<'cal
                             format!("SHARE_FAILED|{id}|{error}")
                         }
                         _ => String::new(),
+                    };
+                    if !msg.is_empty() {
+                        let jstr = JString::from_str(env, msg)?;
+                        return Ok(jstr.into_raw());
+                    }
+                }
+            }
+        }
+
+        // 3. Check NotificationEvent
+        if let Ok(mut lock) = state.notification_rx.lock() {
+            if let Some(rx) = lock.as_mut() {
+                if let Ok(notif_event) = rx.try_recv() {
+                    let msg = match notif_event {
+                        NotificationEvent::Posted {
+                            device_id,
+                            notification,
+                        } => {
+                            let conv = notification.conversation_title.unwrap_or_default();
+                            format!(
+                                "NOTIFICATION_POSTED|{device_id}|{}|{}|{}|{}|{}|{}|{}|{conv}",
+                                notification.id,
+                                notification.package_name,
+                                notification.app_name,
+                                notification.title,
+                                notification.text,
+                                notification.timestamp,
+                                if notification.can_reply { 1 } else { 0 }
+                            )
+                        }
+                        NotificationEvent::Dismissed { device_id, id } => {
+                            format!("NOTIFICATION_DISMISSED|{device_id}|{id}")
+                        }
+                        NotificationEvent::ReplyReceived { device_id, reply } => {
+                            format!("NOTIFICATION_REPLY|{device_id}|{}|{}", reply.id, reply.text)
+                        }
                     };
                     if !msg.is_empty() {
                         let jstr = JString::from_str(env, msg)?;
@@ -499,6 +544,165 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeGetClipboardTe
         let jstr = JString::from_str(env, text)?;
         Ok(jstr.into_raw())
     });
+
+    outcome.resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Posts an Android notification to connected peers.
+#[no_mangle]
+pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePostNotification<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    j_id: JString<'caller>,
+    j_package: JString<'caller>,
+    j_app: JString<'caller>,
+    j_title: JString<'caller>,
+    j_text: JString<'caller>,
+    j_timestamp: jni::sys::jlong,
+    j_can_reply: jboolean,
+    j_conv_title: JString<'caller>,
+) -> jboolean {
+    let outcome = unowned_env.with_env(
+        |_env| -> std::result::Result<jboolean, jni::errors::Error> {
+            let id = j_id.to_string();
+            let package_name = j_package.to_string();
+            let app_name = j_app.to_string();
+            let title = j_title.to_string();
+            let text = j_text.to_string();
+            let conv = j_conv_title.to_string();
+            let conversation_title = if conv.is_empty() { None } else { Some(conv) };
+
+            let state = match NODE_STATE.get() {
+                Some(s) => s,
+                None => return Ok(JNI_FALSE),
+            };
+
+            let sender = {
+                let lock = match state.node.lock() {
+                    Ok(l) => l,
+                    Err(_) => return Ok(JNI_FALSE),
+                };
+                let node = match lock.as_ref() {
+                    Some(n) => n,
+                    None => return Ok(JNI_FALSE),
+                };
+                node.plugin_sender()
+            };
+
+            let notification = NotificationPayload {
+                id,
+                package_name,
+                app_name,
+                title,
+                text,
+                timestamp: j_timestamp as u64,
+                can_reply: j_can_reply != JNI_FALSE,
+                conversation_title,
+            };
+
+            let res = state
+                .notification
+                .post_notification(&sender, None, &[], notification);
+
+            if res.is_ok() {
+                Ok(JNI_TRUE)
+            } else {
+                Ok(JNI_FALSE)
+            }
+        },
+    );
+
+    outcome.resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Sends a dismiss for a notification from Android to connected peers.
+#[no_mangle]
+pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeDismissNotification<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    j_target_device: JString<'caller>,
+    j_id: JString<'caller>,
+) -> jboolean {
+    let outcome = unowned_env.with_env(
+        |_env| -> std::result::Result<jboolean, jni::errors::Error> {
+            let target = j_target_device.to_string();
+            let id = j_id.to_string();
+
+            let state = match NODE_STATE.get() {
+                Some(s) => s,
+                None => return Ok(JNI_FALSE),
+            };
+
+            let sender = {
+                let lock = match state.node.lock() {
+                    Ok(l) => l,
+                    Err(_) => return Ok(JNI_FALSE),
+                };
+                let node = match lock.as_ref() {
+                    Some(n) => n,
+                    None => return Ok(JNI_FALSE),
+                };
+                node.plugin_sender()
+            };
+
+            if state
+                .notification
+                .dismiss_notification(&sender, &target, &id)
+                .is_ok()
+            {
+                Ok(JNI_TRUE)
+            } else {
+                Ok(JNI_FALSE)
+            }
+        },
+    );
+
+    outcome.resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Sends a reply from macOS to Android for a specific notification.
+#[no_mangle]
+pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeSendNotificationReply<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    j_target_device: JString<'caller>,
+    j_id: JString<'caller>,
+    j_text: JString<'caller>,
+) -> jboolean {
+    let outcome = unowned_env.with_env(
+        |_env| -> std::result::Result<jboolean, jni::errors::Error> {
+            let target = j_target_device.to_string();
+            let id = j_id.to_string();
+            let text = j_text.to_string();
+
+            let state = match NODE_STATE.get() {
+                Some(s) => s,
+                None => return Ok(JNI_FALSE),
+            };
+
+            let sender = {
+                let lock = match state.node.lock() {
+                    Ok(l) => l,
+                    Err(_) => return Ok(JNI_FALSE),
+                };
+                let node = match lock.as_ref() {
+                    Some(n) => n,
+                    None => return Ok(JNI_FALSE),
+                };
+                node.plugin_sender()
+            };
+
+            if state
+                .notification
+                .send_reply(&sender, &target, &id, &text)
+                .is_ok()
+            {
+                Ok(JNI_TRUE)
+            } else {
+                Ok(JNI_FALSE)
+            }
+        },
+    );
 
     outcome.resolve::<ThrowRuntimeExAndDefault>()
 }

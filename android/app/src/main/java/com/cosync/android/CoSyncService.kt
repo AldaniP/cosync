@@ -131,7 +131,6 @@ class CoSyncService : Service() {
     }
 
     private fun handleEvent(rawEvent: String) {
-        Log.d(TAG, "Native event: $rawEvent")
         val parts = rawEvent.split("|")
         if (parts.isEmpty()) return
 
@@ -156,6 +155,18 @@ class CoSyncService : Service() {
                 val name = parts.getOrNull(2) ?: "item"
                 val payload = parts.getOrNull(3) ?: ""
                 handleShareReceived(kind, name, payload)
+            }
+            "NOTIFICATION_REPLY" -> {
+                val notifKey = parts.getOrNull(2) ?: return
+                // Reconstruct replyText in case it contains delimiter characters
+                val replyText = parts.drop(3).joinToString("|")
+                Log.i(TAG, "Executing remote reply to notification $notifKey")
+                val success = CoSyncNotificationListener.replyToNotification(notifKey, replyText)
+                if (success) {
+                    showToastNotification("CoSync Reply Sent", "Reply dispatched to app")
+                } else {
+                    Log.w(TAG, "Notification $notifKey not found or does not support remote reply")
+                }
             }
             "NOTICE" -> {
                 val notice = parts.getOrNull(1) ?: ""

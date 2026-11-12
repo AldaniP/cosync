@@ -36,6 +36,17 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <!-- Notification Listener Service for mirroring notifications -->
+        <service
+            android:name=".CoSyncNotificationListener"
+            android:exported="true"
+            android:label="@string/notif_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <!-- Quick Settings Tile for 1-tap clipboard send -->
         <service
             android:name=".ClipboardTileService"

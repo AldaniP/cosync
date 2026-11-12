@@ -10,6 +10,7 @@
 //! that is not usable is never even offered to the user.
 
 pub mod clipboard;
+pub mod notification;
 pub mod share;
 
 use std::sync::Arc;

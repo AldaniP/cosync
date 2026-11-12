@@ -37,6 +37,9 @@ object CoSyncNative {
      * - "SHARE_RECEIVED|<kind>|<name>|<pathOrContent>|<size>"
      * - "SHARE_COMPLETED|<id>"
      * - "SHARE_FAILED|<id>|<error>"
+     * - "NOTIFICATION_POSTED|<deviceId>|<id>|<pkg>|<app>|<title>|<text>|<timestamp>|<canReply>|<convTitle>"
+     * - "NOTIFICATION_DISMISSED|<deviceId>|<id>"
+     * - "NOTIFICATION_REPLY|<deviceId>|<id>|<text>"
      * - "NOTICE|<message>"
      */
     external fun nativePollEvent(): String
@@ -70,6 +73,34 @@ object CoSyncNative {
      * Returns current clipboard text stored in memory from network sync.
      */
     external fun nativeGetClipboardText(): String
+
+    /**
+     * Posts an Android notification to connected peers.
+     */
+    external fun nativePostNotification(
+        id: String,
+        packageName: String,
+        appName: String,
+        title: String,
+        text: String,
+        timestamp: Long,
+        canReply: Boolean,
+        conversationTitle: String
+    ): Boolean
+
+    /**
+     * Sends a dismiss for a notification from Android to connected peers.
+     */
+    external fun nativeDismissNotification(targetDeviceId: String, id: String): Boolean
+
+    /**
+     * Sends a reply to an Android notification.
+     */
+    external fun nativeSendNotificationReply(
+        targetDeviceId: String,
+        id: String,
+        text: String
+    ): Boolean
 
     /**
      * Shuts down the background node.

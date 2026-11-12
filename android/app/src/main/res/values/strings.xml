@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">CoSync</string>
     <string name="tile_label">Send to CoSync</string>
+    <string name="notif_listener_label">CoSync Notification Mirroring</string>
 </resources>

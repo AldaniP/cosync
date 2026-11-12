@@ -89,6 +89,10 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
     builder = builder.plugin(Box::new(share.clone()));
     let mut share_rx = share.subscribe();
 
+    let notification = cosync_core::plugin::notification::NotificationPlugin::new();
+    builder = builder.plugin(Box::new(notification.clone()));
+    let mut notif_rx = notification.subscribe();
+
     let mut node = builder.start().await?;
     let mut events = node.take_events().expect("the node hands out its events");
 
@@ -132,6 +136,50 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                         show_notification("CoSync: Transfer Failed", &format!("Transfer {id}: {error}"));
                     }
                     _ => {}
+                }
+            }
+            notif_res = notif_rx.recv() => {
+                match notif_res {
+                    Ok(notif_event) => match notif_event {
+                        cosync_core::plugin::notification::NotificationEvent::Posted {
+                            device_id,
+                            notification: notif,
+                        } => {
+                            tracing::info!(
+                                "notification received from peer={device_id} app={}",
+                                notif.app_name
+                            );
+                            let title = format!("{}: {}", notif.app_name, notif.title);
+                            let subtitle = notif.conversation_title.as_deref().unwrap_or("");
+                            let full_body = if subtitle.is_empty() {
+                                notif.text
+                            } else {
+                                format!("[{subtitle}] {}", notif.text)
+                            };
+                            show_notification(&title, &full_body);
+                        }
+                        cosync_core::plugin::notification::NotificationEvent::ReplyReceived {
+                            device_id,
+                            reply,
+                        } => {
+                            tracing::info!(
+                                "reply received for notification_id={} from peer={device_id}",
+                                reply.id
+                            );
+                        }
+                        cosync_core::plugin::notification::NotificationEvent::Dismissed {
+                            device_id,
+                            id,
+                        } => {
+                            tracing::debug!("notification {id} dismissed on {device_id}");
+                        }
+                    },
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
+                        tracing::warn!("notification stream lagged by {missed} events");
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        tracing::debug!("notification stream closed");
+                    }
                 }
             }
             Some(event) = events.recv() => {
@@ -217,24 +265,39 @@ fn host_name() -> String {
 }
 
 /// Displays a system notification using osascript with argv parameter passing to prevent injection.
+/// Rate-limits child processes to prevent exhaustion during notification bursts.
+#[cfg(target_os = "macos")]
+static NOTIF_SEMAPHORE: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> =
+    std::sync::OnceLock::new();
+
 #[cfg(target_os = "macos")]
 fn show_notification(title: &str, message: &str) {
-    if let Ok(mut child) = std::process::Command::new("osascript")
-        .arg("-e")
-        .arg("on run argv")
-        .arg("-e")
-        .arg("display notification (item 2 of argv) with title (item 1 of argv)")
-        .arg("-e")
-        .arg("end run")
-        .arg("--")
-        .arg(title)
-        .arg(message)
-        .spawn()
-    {
-        tokio::task::spawn_blocking(move || {
+    let sem = NOTIF_SEMAPHORE.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(4)));
+    let Ok(permit) = Arc::clone(sem).try_acquire_owned() else {
+        tracing::debug!("skipping notification display due to high burst rate");
+        return;
+    };
+
+    let title = title.to_owned();
+    let message = message.to_owned();
+
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        if let Ok(mut child) = std::process::Command::new("osascript")
+            .arg("-e")
+            .arg("on run argv")
+            .arg("-e")
+            .arg("display notification (item 2 of argv) with title (item 1 of argv)")
+            .arg("-e")
+            .arg("end run")
+            .arg("--")
+            .arg(&title)
+            .arg(&message)
+            .spawn()
+        {
             let _ = child.wait();
-        });
-    }
+        }
+    });
 }
 
 #[cfg(target_os = "macos")]
