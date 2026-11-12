@@ -1,0 +1,159 @@
+//! `cosync` - headless daemon and command line interface.
+//!
+//! The daemon owns the device list, the transports and the plugins. It is
+//! completely headless so it can also run on a NAS or a small server, and so
+//! the macOS menu bar app can reuse the exact same core.
+
+mod cli;
+
+use std::process::ExitCode;
+
+use anyhow::{bail, Context, Result};
+use cosync_core::protocol::{Body, Frame, PacketType, HEADER_LEN, MAX_FRAME_LEN, PROTOCOL_VERSION};
+
+use cli::Command;
+
+fn main() -> ExitCode {
+    if let Err(err) = run() {
+        eprintln!("error: {err:#}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+fn run() -> Result<()> {
+    let command = cli::parse(std::env::args().skip(1))?;
+
+    match command {
+        Command::Help => {
+            print!("{}", cli::usage());
+        }
+        Command::Version => cmd_version(),
+        Command::Protocol => cmd_protocol(),
+        Command::Frame { args } => cmd_frame(&args)?,
+    }
+
+    Ok(())
+}
+
+fn cmd_version() {
+    println!("cosync {}", env!("CARGO_PKG_VERSION"));
+    println!("protocol version: {PROTOCOL_VERSION}");
+}
+
+fn cmd_protocol() {
+    println!("CoSync wire protocol");
+    println!();
+    println!("  magic           CSY1");
+    println!("  header          {HEADER_LEN} bytes");
+    println!("  version         {PROTOCOL_VERSION}");
+    println!("  max frame body  {MAX_FRAME_LEN} bytes");
+    println!("  body encoding   CBOR map (native byte strings, no base64)");
+    println!();
+    println!("packet types:");
+    for ptype in PacketType::ALL {
+        println!("  0x{:02x}  {}", ptype.as_u8(), ptype.as_str());
+    }
+}
+
+fn cmd_frame(args: &[String]) -> Result<()> {
+    let (action, rest) = match args.split_first() {
+        Some((a, r)) => (a.as_str(), r),
+        None => bail!("frame: expected `encode` or `decode`\n\n{}", cli::usage()),
+    };
+
+    match action {
+        "encode" => frame_encode(rest),
+        "decode" => frame_decode(rest),
+        other => bail!("frame: unknown action {other:?}"),
+    }
+}
+
+/// `cosync frame encode <TYPE> [key=value ...]`
+fn frame_encode(args: &[String]) -> Result<()> {
+    let (type_arg, pairs) = args
+        .split_first()
+        .context("frame encode: expected a packet type")?;
+
+    let ptype = parse_packet_type(type_arg)?;
+    let mut body = Body::new();
+
+    for pair in pairs {
+        let (key, value) = pair
+            .split_once('=')
+            .with_context(|| format!("frame encode: expected key=value, got {pair:?}"))?;
+        body.insert_str(key, value);
+    }
+
+    let frame = Frame::new(ptype, body.encode()?).map_err(anyhow::Error::from)?;
+    println!("{}", hex_encode(&frame.encode()));
+    Ok(())
+}
+
+/// `cosync frame decode <hex>`
+fn frame_decode(args: &[String]) -> Result<()> {
+    let hex = args
+        .first()
+        .context("frame decode: expected a hex string")?
+        .trim();
+
+    let bytes = hex_decode(hex).context("frame decode: invalid hex input")?;
+    let frame = Frame::decode_exact(&bytes)?;
+
+    println!("type    {}", frame.ptype());
+    println!("version {}", frame.version());
+    println!("flags   {}", frame.flags());
+    println!("body    {} bytes", frame.body().len());
+    println!();
+
+    match Body::decode(frame.body()) {
+        Ok(body) => {
+            for (key, value) in body.entries() {
+                println!("  {key} = {value}");
+            }
+        }
+        Err(err) => {
+            println!("  <body is not a CBOR map: {err}>");
+            println!("  raw: {}", hex_encode(frame.body()));
+        }
+    }
+
+    Ok(())
+}
+
+fn parse_packet_type(name: &str) -> Result<PacketType> {
+    if let Some(hex) = name.strip_prefix("0x").or_else(|| name.strip_prefix("0X")) {
+        let value = u8::from_str_radix(hex, 16).context("frame: invalid hex packet type")?;
+        return PacketType::try_from(value).map_err(anyhow::Error::from);
+    }
+
+    let upper = name.to_ascii_uppercase();
+    PacketType::ALL
+        .into_iter()
+        .find(|p| p.as_str() == upper)
+        .with_context(|| format!("frame: unknown packet type {name:?}"))
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+fn hex_decode(hex: &str) -> Result<Vec<u8>> {
+    let hex = hex.trim();
+    if hex.len() % 2 != 0 {
+        bail!("hex string has an odd length");
+    }
+
+    let mut out = Vec::with_capacity(hex.len() / 2);
+    let bytes = hex.as_bytes();
+    for pair in bytes.chunks_exact(2) {
+        let text = std::str::from_utf8(pair).context("invalid hex characters")?;
+        out.push(u8::from_str_radix(text, 16).context("invalid hex characters")?);
+    }
+    Ok(out)
+}

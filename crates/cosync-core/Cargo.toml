@@ -1,0 +1,18 @@
+[package]
+name = "cosync-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Core library for CoSync: protocol, crypto, transports and plugins"
+
+[dependencies]
+tokio = { workspace = true }
+ciborium = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }

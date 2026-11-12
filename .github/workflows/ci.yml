@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # Keep the CI cache small: we only ever need the compiled dependencies.
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  check:
+    name: fmt, clippy and test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-13]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cosync
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace
+
+  build-linux:
+    name: release build (linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cosync
+      - run: cargo build --workspace --release
+      - name: Report binary size
+        run: ls -lh target/release/cosync target/release/cosync-macos
+
+  build-macos:
+    name: release build (macos x86_64)
+    runs-on: macos-13
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cosync
+      - run: cargo build --workspace --release
+      - name: Report binary size
+        run: ls -lh target/release/cosync target/release/cosync-macos
+
+  # The Android shell needs the NDK and the Android SDK, which is several
+  # gigabytes. Keeping that in CI leaves the development machine free.
+  android:
+    name: android arm64-v8a
+    runs-on: ubuntu-latest
+    # Enabled from M5 onwards, when android/ exists.
+    if: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+      - uses: android-actions/setup-android@v3
+      - run: cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release -p cosync-core
+      - run: ./gradlew assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cosync-android
+          path: android/app/build/outputs/apk/release/*.apk

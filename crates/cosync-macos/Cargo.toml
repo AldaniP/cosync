@@ -1,0 +1,20 @@
+[package]
+name = "cosync-macos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "CoSync menu bar app for macOS"
+
+[[bin]]
+name = "cosync-macos"
+path = "src/main.rs"
+
+[dependencies]
+cosync-core = { workspace = true }
+tokio = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

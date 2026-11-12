@@ -1,0 +1,20 @@
+[package]
+name = "cosync-daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Headless CoSync daemon and command line interface"
+
+[[bin]]
+name = "cosync"
+path = "src/main.rs"
+
+[dependencies]
+cosync-core = { workspace = true }
+tokio = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

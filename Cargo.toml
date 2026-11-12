@@ -1,0 +1,82 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/cosync-core",
+    "crates/cosync-daemon",
+    "crates/cosync-macos",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/cosync/cosync"
+authors = ["CoSync contributors"]
+description = "Cross-network device sync: clipboard, file sharing and notifications"
+
+[workspace.dependencies]
+cosync-core = { path = "crates/cosync-core", version = "0.1.0" }
+
+# Async runtime. Never enable "full": the extra features pull in process/signal/uds
+# support we do not use and inflate the binary and build cache.
+tokio = { version = "1", default-features = false, features = [
+    "rt",
+    "rt-multi-thread",
+    "net",
+    "time",
+    "sync",
+    "macros",
+    "fs",
+    "io-util",
+] }
+
+# Wire format. CBOR gives us self-describing bodies and native byte strings
+# (`bstr`), so binary payloads never pay a Base64 tax.
+ciborium = "0.2"
+
+# Error handling: thiserror inside libraries, anyhow only at the app/CLI edge.
+thiserror = "2"
+anyhow = "1"
+
+# Logging.
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = [
+    "fmt",
+    "ansi",
+    "std",
+] }
+
+# Cryptography (RustCrypto). Ed25519 and X25519 share the curve25519 backend,
+# which keeps the binary small.
+sha2 = "0.10"
+hkdf = "0.12"
+chacha20poly1305 = "0.10"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+hmac = "0.12"
+blake3 = "1"
+
+# Networking helpers (kept deliberately tiny).
+if-addrs = "0.13"
+socket2 = "0.6"
+
+# --- Disk-saving profiles (see AGENTS.md section 2) -------------------------
+# The dev machine has very little free space, so `target/` must stay small:
+# no debug info anywhere, dependencies optimized for size.
+
+[profile.dev]
+debug = 0
+strip = "debuginfo"
+
+[profile.dev.package."*"]
+opt-level = "s"
+debug = false
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

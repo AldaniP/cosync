@@ -1,0 +1,41 @@
+# Build artifacts
+/target/
+**/target/
+Cargo.lock.orig
+
+# Rust
+**/*.rs.bk
+
+# Node / web (must never appear: CoSync has no web frontend)
+node_modules/
+dist/
+.vite/
+
+# Tauri / Electron leftovers - not used, guard against accidental re-introduction
+src-tauri/
+tauri.conf.json
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.apk
+*.aab
+*.keystore
+!debug.keystore
+
+# macOS
+*.dSYM/
+.DS_Store
+
+# Editors
+.idea/
+.vscode/
+*.swp
+
+# --- Research artefacts -----------------------------------------------------
+# _analysis/ contains GPL-licensed KDE Connect artefacts used for clean-room
+# study only. It must NEVER be committed (AGENTS.md section 1).
+_analysis/
