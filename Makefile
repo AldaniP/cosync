@@ -52,6 +52,9 @@ release: ## Build optimised binaries (stripped, size optimised)
 run: ## Run the CLI
 	$(CARGO) run -p cosync-daemon --
 
+package-macos: ## Package macOS Menu Bar into minimal .app bundle with ad-hoc signing
+	sh scripts/package-macos.sh
+
 sizes: ## Report binary sizes and the size of the build cache
 	@echo "== binaries =="
 	@ls -lh $(TARGET_DIR)/release/cosync $(TARGET_DIR)/release/cosync-macos 2>/dev/null \
