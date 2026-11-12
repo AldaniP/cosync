@@ -378,6 +378,7 @@ impl PeerLinks {
 struct WanHandle {
     publisher: crate::transport::wan::WanPublisher,
     session: WanSession,
+    subscribed_topic: String,
 }
 
 /// Sends a packet to a peer over the best link it has.
@@ -623,12 +624,14 @@ async fn run(
                     continue;
                 };
 
-                let _ = publisher.subscribe(&session.subscribe_topic());
+                let sub_topic = session.subscribe_topic();
+                let _ = publisher.subscribe(&sub_topic);
                 wan_sessions.insert(
                     peer.device_id.clone(),
                     WanHandle {
                         publisher: publisher.clone(),
                         session,
+                        subscribed_topic: sub_topic,
                     },
                 );
             }
@@ -848,7 +851,7 @@ async fn run(
                                 wan_sessions
                                     .get(*id)
                                     .is_some_and(|handle| {
-                                        handle.session.subscribe_topic() == topic
+                                        handle.session.matches_subscribe_topic(&topic)
                                     })
                             })
                             .cloned()
@@ -935,6 +938,24 @@ async fn run(
                 if Instant::now() >= next_hello {
                     next_hello = Instant::now() + WAN_HELLO_INTERVAL;
                     for handle in wan_sessions.values_mut() {
+                        // Re-subscribe if the topic rotated into a new hour bucket
+                        let current_sub = handle.session.subscribe_topic();
+                        if handle.subscribed_topic != current_sub {
+                            let old_sub = handle.subscribed_topic.clone();
+                            tracing::debug!(
+                                "rotating WAN subscribe topic for peer {}: old={}, new={}",
+                                handle.session.peer_device_id(),
+                                old_sub,
+                                current_sub
+                            );
+                            if let Err(e) = handle.publisher.subscribe(&current_sub) {
+                                tracing::warn!("failed to re-subscribe to rotated WAN topic: {e}");
+                            } else {
+                                handle.subscribed_topic = current_sub;
+                                let _ = handle.publisher.unsubscribe(&old_sub);
+                            }
+                        }
+
                         if handle.session.is_established() {
                             continue;
                         }
@@ -1055,7 +1076,8 @@ fn register_wan_session(
         return;
     };
 
-    if publisher.subscribe(&session.subscribe_topic()).is_err() {
+    let sub_topic = session.subscribe_topic();
+    if publisher.subscribe(&sub_topic).is_err() {
         tracing::warn!("failed to subscribe to WAN topic for {}", peer.device_id);
         return;
     }
@@ -1064,6 +1086,7 @@ fn register_wan_session(
         WanHandle {
             publisher: publisher.clone(),
             session,
+            subscribed_topic: sub_topic,
         },
     );
 }

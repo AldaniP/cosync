@@ -90,6 +90,21 @@ impl WanSession {
         topic::current_topic(&self.pair_secret, &self.peer_device_id)
     }
 
+    /// Checks whether an incoming topic matches the peer's subscription topic
+    /// for either the current or previous hour bucket.
+    #[must_use]
+    pub fn matches_subscribe_topic(&self, topic: &str) -> bool {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let curr_bucket = topic::bucket(now);
+        topic::topic_for(&self.pair_secret, &self.peer_device_id, curr_bucket) == topic
+            || (curr_bucket > 0
+                && topic::topic_for(&self.pair_secret, &self.peer_device_id, curr_bucket - 1)
+                    == topic)
+    }
+
     /// The peer's device identifier.
     #[must_use]
     pub fn peer_device_id(&self) -> &str {

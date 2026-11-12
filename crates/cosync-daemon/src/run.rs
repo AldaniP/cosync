@@ -133,6 +133,7 @@ pub async fn run(options: Options) -> Result<()> {
 
     let plugin_sender = node.plugin_sender();
     let (pairing_tx, mut pairing_rx) = tokio::sync::mpsc::channel::<(String, bool)>(4);
+    let mut share_rx_active = true;
 
     loop {
         tokio::select! {
@@ -174,22 +175,31 @@ pub async fn run(options: Options) -> Result<()> {
                 }
             }
 
-            Ok(share_event) = share_rx.recv() => {
-                match share_event {
-                    ShareEvent::Received { kind, name, path, content, size, .. } => {
-                        if let Some(path) = path {
-                            println!("received {kind}: {name} -> {} ({size} bytes)", path.display());
-                        } else if let Some(content) = content {
-                            println!("received {kind}: {name} ({} bytes)", content.len());
+            share_res = share_rx.recv(), if share_rx_active => {
+                match share_res {
+                    Ok(share_event) => match share_event {
+                        ShareEvent::Received { kind, name, path, content, size, .. } => {
+                            if let Some(path) = path {
+                                println!("received {kind}: {name} -> {} ({size} bytes)", path.display());
+                            } else if let Some(content) = content {
+                                println!("received {kind}: {name} ({} bytes)", content.len());
+                            }
                         }
+                        ShareEvent::Completed { id } => {
+                            println!("share transfer {id} completed successfully");
+                        }
+                        ShareEvent::Failed { id, error } => {
+                            eprintln!("share transfer {id} failed: {error}");
+                        }
+                        _ => {}
+                    },
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
+                        tracing::warn!("share stream lagged by {missed} events");
                     }
-                    ShareEvent::Completed { id } => {
-                        println!("share transfer {id} completed successfully");
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        tracing::debug!("share stream closed");
+                        share_rx_active = false;
                     }
-                    ShareEvent::Failed { id, error } => {
-                        eprintln!("share transfer {id} failed: {error}");
-                    }
-                    _ => {}
                 }
             }
 

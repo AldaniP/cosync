@@ -10,15 +10,18 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Environment
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -30,16 +33,22 @@ class CoSyncService : Service() {
     private val serviceScope = CoroutineScope(Dispatchers.IO + serviceJob)
 
     private lateinit var clipboardManager: ClipboardManager
-    private var lastReceivedClipboardHash = ""
+    @Volatile private var isInitialized = false
+    @Volatile private var initDeferred = CompletableDeferred<Boolean>()
+    private var pollingJob: Job? = null
 
     companion object {
         const val CHANNEL_ID = "cosync_service_channel"
         const val NOTIFICATION_ID = 1001
+        const val PAIRING_NOTIFICATION_ID = 2001
 
         const val ACTION_START = "com.cosync.android.action.START"
         const val ACTION_STOP = "com.cosync.android.action.STOP"
         const val ACTION_SEND_CLIPBOARD = "com.cosync.android.action.SEND_CLIPBOARD"
+        const val ACTION_CONFIRM_PAIRING = "com.cosync.android.action.CONFIRM_PAIRING"
+        const val ACTION_REJECT_PAIRING = "com.cosync.android.action.REJECT_PAIRING"
         const val EXTRA_CLIPBOARD_TEXT = "extra_clipboard_text"
+        const val EXTRA_DEVICE_ID = "extra_device_id"
 
         const val TAG = "CoSyncService"
 
@@ -76,18 +85,49 @@ class CoSyncService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            ACTION_CONFIRM_PAIRING -> {
+                startInForeground()
+                val deviceId = intent.getStringExtra(EXTRA_DEVICE_ID) ?: ""
+                if (deviceId.isNotEmpty()) {
+                    serviceScope.launch {
+                        if (ensureNodeStarted().await()) {
+                            CoSyncNative.nativeConfirmPairing(deviceId)
+                            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                            manager.cancel(deviceId, PAIRING_NOTIFICATION_ID)
+                        }
+                    }
+                }
+                return START_STICKY
+            }
+            ACTION_REJECT_PAIRING -> {
+                startInForeground()
+                val deviceId = intent.getStringExtra(EXTRA_DEVICE_ID) ?: ""
+                if (deviceId.isNotEmpty()) {
+                    serviceScope.launch {
+                        if (ensureNodeStarted().await()) {
+                            CoSyncNative.nativeRejectPairing(deviceId)
+                            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                            manager.cancel(deviceId, PAIRING_NOTIFICATION_ID)
+                        }
+                    }
+                }
+                return START_STICKY
+            }
             ACTION_SEND_CLIPBOARD -> {
+                startInForeground()
                 val text = intent.getStringExtra(EXTRA_CLIPBOARD_TEXT)
                 if (!text.isNullOrEmpty()) {
                     serviceScope.launch {
-                        CoSyncNative.nativeSendClipboard("", text)
+                        if (ensureNodeStarted().await()) {
+                            CoSyncNative.nativeSendClipboard("", text)
+                        }
                     }
                 }
                 return START_STICKY
             }
             else -> {
                 startInForeground()
-                startNodeIfNeeded()
+                ensureNodeStarted()
             }
         }
         return START_STICKY
@@ -98,14 +138,28 @@ class CoSyncService : Service() {
         startForeground(NOTIFICATION_ID, notification)
     }
 
-    private fun startNodeIfNeeded() {
-        serviceScope.launch {
+    @Synchronized
+    private fun ensureNodeStarted(): CompletableDeferred<Boolean> {
+        if (isInitialized) {
+            return initDeferred
+        }
+        if (initDeferred.isCompleted) {
+            initDeferred = CompletableDeferred()
+        }
+        val current = initDeferred
+        if (pollingJob != null && pollingJob?.isActive == true) {
+            return current
+        }
+        pollingJob = serviceScope.launch {
             val dataDir = filesDir.absolutePath
             val deviceName = Build.MODEL ?: "Android Device"
-            val downloadDir = File(filesDir, "downloads").apply { mkdirs() }.absolutePath
+            val externalDownloadDir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            val downloadDir = (externalDownloadDir ?: File(filesDir, "downloads")).apply { mkdirs() }.absolutePath
 
             Log.i(TAG, "Initializing CoSync core: dataDir=$dataDir, name=$deviceName")
             val ok = CoSyncNative.nativeInit(dataDir, deviceName, downloadDir, true)
+            isInitialized = ok
+            current.complete(ok)
             if (!ok) {
                 Log.e(TAG, "Failed to initialize native CoSync node")
                 return@launch
@@ -114,9 +168,10 @@ class CoSyncService : Service() {
             val deviceId = CoSyncNative.nativeGetDeviceId()
             Log.i(TAG, "CoSync node running. Device ID: $deviceId")
 
-            // Start polling loop
+            // Start polling loop (only one instance per node lifecycle)
             pollEvents()
         }
+        return current
     }
 
     private suspend fun pollEvents() {
@@ -135,6 +190,20 @@ class CoSyncService : Service() {
         if (parts.isEmpty()) return
 
         when (parts[0]) {
+            "CLIPBOARD_RECEIVED" -> {
+                val text = rawEvent.substringAfter("CLIPBOARD_RECEIVED|")
+                serviceScope.launch(Dispatchers.Main) {
+                    try {
+                        val currentClip = clipboardManager.primaryClip?.getItemAt(0)?.coerceToText(this@CoSyncService)?.toString()
+                        if (text.isNotEmpty() && text != currentClip) {
+                            clipboardManager.setPrimaryClip(ClipData.newPlainText("CoSync", text))
+                            showToastNotification("Clipboard Synced", "Copied text from Mac")
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to set clipboard", e)
+                    }
+                }
+            }
             "CONNECTED" -> {
                 val name = parts.getOrNull(2) ?: "Device"
                 updateNotification("Connected to $name")
@@ -178,11 +247,17 @@ class CoSyncService : Service() {
     private fun handleShareReceived(kind: String, name: String, payload: String) {
         when (kind) {
             "text", "url" -> {
-                // Copy received text/URL to Android clipboard
+                // Copy received text/URL to Android clipboard on main thread
                 if (payload.isNotEmpty()) {
-                    val clip = ClipData.newPlainText("CoSync", payload)
-                    clipboardManager.setPrimaryClip(clip)
-                    showToastNotification("Received $kind", "Copied to clipboard: $name")
+                    serviceScope.launch(Dispatchers.Main) {
+                        try {
+                            val clip = ClipData.newPlainText("CoSync", payload)
+                            clipboardManager.setPrimaryClip(clip)
+                            showToastNotification("Received $kind", "Copied to clipboard: $name")
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Failed to set clipboard from share", e)
+                        }
+                    }
                 }
             }
             "file" -> {
@@ -215,14 +290,41 @@ class CoSyncService : Service() {
 
     private fun showPairingNotification(deviceId: String, code: String) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        val acceptIntent = Intent(this, CoSyncService::class.java).apply {
+            action = ACTION_CONFIRM_PAIRING
+            putExtra(EXTRA_DEVICE_ID, deviceId)
+            data = android.net.Uri.parse("cosync://pair/confirm/$deviceId")
+        }
+        val acceptPendingIntent = PendingIntent.getService(
+            this,
+            deviceId.hashCode(),
+            acceptIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val rejectIntent = Intent(this, CoSyncService::class.java).apply {
+            action = ACTION_REJECT_PAIRING
+            putExtra(EXTRA_DEVICE_ID, deviceId)
+            data = android.net.Uri.parse("cosync://pair/reject/$deviceId")
+        }
+        val rejectPendingIntent = PendingIntent.getService(
+            this,
+            deviceId.hashCode() xor 1,
+            rejectIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val notif = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("CoSync Pairing Request")
-            .setContentText("Pairing Code: $code")
+            .setContentText("Pairing Code: $code - Verify this code matches your Mac")
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .addAction(android.R.drawable.ic_input_add, "Accept", acceptPendingIntent)
+            .addAction(android.R.drawable.ic_delete, "Reject", rejectPendingIntent)
             .setAutoCancel(true)
             .build()
-        manager.notify(2001, notif)
+        manager.notify(deviceId, PAIRING_NOTIFICATION_ID, notif)
     }
 
     private fun showToastNotification(title: String, message: String) {

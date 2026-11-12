@@ -28,6 +28,10 @@ pub enum Action {
     CopyTo(String),
     /// Send a file to a device.
     SendFileTo(String),
+    /// Confirm pairing with a device.
+    ConfirmPairing(String),
+    /// Reject pairing with a device.
+    RejectPairing(String),
     /// Leave the application.
     Quit,
 }
@@ -43,6 +47,8 @@ static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 pub struct MenuState {
     /// The devices that are reachable.
     pub peers: Vec<PeerDevice>,
+    /// Pending pairing requests: (device_id, code).
+    pub pending_pairings: Vec<(String, String)>,
     /// The device whose clipboard is shown in the menu title, if any.
     pub status: String,
 }
@@ -53,6 +59,8 @@ struct Shared {
     state: Mutex<MenuState>,
     /// The device IDs in the order they were displayed when the menu was rebuilt.
     displayed_peers: Mutex<Vec<String>>,
+    /// The device IDs with pending pairing requests.
+    displayed_pairings: Mutex<Vec<String>>,
     /// The signature of the state the menu was last built from.
     signature: Mutex<Option<String>>,
     /// Whether the peer list changed since the last refresh.
@@ -126,7 +134,29 @@ define_class!(
 
             let action = if tag == QUIT_TAG {
                 Action::Quit
-            } else if tag >= 1000 {
+            } else if (3000..4000).contains(&tag) {
+                let index = (tag - 3000) as usize;
+                let pairings = shared()
+                    .displayed_pairings
+                    .lock()
+                    .map(|p| p.clone())
+                    .unwrap_or_default();
+                match pairings.get(index) {
+                    Some(device_id) => Action::RejectPairing(device_id.clone()),
+                    None => return,
+                }
+            } else if (2000..3000).contains(&tag) {
+                let index = (tag - 2000) as usize;
+                let pairings = shared()
+                    .displayed_pairings
+                    .lock()
+                    .map(|p| p.clone())
+                    .unwrap_or_default();
+                match pairings.get(index) {
+                    Some(device_id) => Action::ConfirmPairing(device_id.clone()),
+                    None => return,
+                }
+            } else if (1000..2000).contains(&tag) {
                 let index = (tag - 1000) as usize;
                 let peers = shared()
                     .displayed_peers
@@ -137,19 +167,19 @@ define_class!(
                     Some(device_id) => Action::SendFileTo(device_id.clone()),
                     None => return,
                 }
-            } else {
+            } else if (0..1000).contains(&tag) {
+                let index = tag as usize;
                 let peers = shared()
                     .displayed_peers
                     .lock()
                     .map(|p| p.clone())
                     .unwrap_or_default();
-                match usize::try_from(tag)
-                    .ok()
-                    .and_then(|index| peers.get(index))
-                {
+                match peers.get(index) {
                     Some(device_id) => Action::CopyTo(device_id.clone()),
                     None => return,
                 }
+            } else {
+                return;
             };
 
             if let Ok(actions) = shared().actions.lock() {
@@ -174,14 +204,27 @@ define_class!(
     }
 );
 
-/// Creates the object that receives the menu actions.
+thread_local! {
+    static TARGET: std::cell::RefCell<Option<Retained<MenuTarget>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Returns the shared MenuTarget instance, creating it if needed.
 ///
-/// AppKit keeps only a weak reference to a menu item's target, so the object
-/// has to be kept alive for as long as the menu exists.
-fn new_target(mtm: MainThreadMarker) -> Retained<MenuTarget> {
-    let allocated = MenuTarget::alloc(mtm);
-    let target: Retained<MenuTarget> = unsafe { msg_send![allocated, init] };
-    target
+/// AppKit keeps only an unretained weak reference to a menu item's target,
+/// so the object has to be kept alive for the lifetime of the application.
+fn shared_target(mtm: MainThreadMarker) -> Retained<MenuTarget> {
+    TARGET.with(|slot| {
+        let mut borrow = slot.borrow_mut();
+        if let Some(target) = borrow.as_ref() {
+            target.clone()
+        } else {
+            let allocated = MenuTarget::alloc(mtm);
+            let target: Retained<MenuTarget> = unsafe { msg_send![allocated, init] };
+            *borrow = Some(target.clone());
+            target
+        }
+    })
 }
 
 /// Builds the menu bar item and installs it.
@@ -216,7 +259,7 @@ pub fn install(mtm: MainThreadMarker) -> Retained<NSStatusItem> {
     rebuild();
 
     // The timer keeps the menu in step with the state the node publishes.
-    let target = new_target(mtm);
+    let target = shared_target(mtm);
     unsafe {
         let timer = NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
             0.5,
@@ -265,6 +308,13 @@ fn rebuild() {
     if let Ok(mut displayed) = shared().displayed_peers.lock() {
         *displayed = state.peers.iter().map(|p| p.device_id.clone()).collect();
     }
+    if let Ok(mut pairings) = shared().displayed_pairings.lock() {
+        *pairings = state
+            .pending_pairings
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect();
+    }
 
     let title = if state.status.is_empty() {
         "CoSync".to_owned()
@@ -275,8 +325,26 @@ fn rebuild() {
 
     menu.addItem(&NSMenuItem::separatorItem(mtm));
 
+    if !state.pending_pairings.is_empty() {
+        menu.addItem(&disabled_item(mtm, "Pairing Requests:"));
+        for (index, (device_id, code)) in state.pending_pairings.iter().enumerate() {
+            let short_id = if device_id.len() > 8 {
+                &device_id[..8]
+            } else {
+                device_id
+            };
+            let desc = format!("Pairing with {short_id} - Verify code {code} matches other device");
+            menu.addItem(&disabled_item(mtm, &desc));
+            let accept_title = format!("  Confirm Pairing ({code})");
+            menu.addItem(&action_item(mtm, &accept_title, 2000 + index as isize));
+            let reject_title = "  Reject Pairing".to_owned();
+            menu.addItem(&action_item(mtm, &reject_title, 3000 + index as isize));
+        }
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+    }
+
     if state.peers.is_empty() {
-        menu.addItem(&disabled_item(mtm, "No devices found"));
+        menu.addItem(&disabled_item(mtm, "No devices connected"));
     } else {
         menu.addItem(&disabled_item(mtm, "Connected Devices:"));
         for (index, peer) in state.peers.iter().enumerate() {
@@ -297,6 +365,12 @@ fn rebuild() {
 /// A summary of the state, used to notice a change.
 fn signature_of(state: &MenuState) -> String {
     let mut signature = state.status.clone();
+    for (id, code) in &state.pending_pairings {
+        signature.push_str("\npair:");
+        signature.push_str(id);
+        signature.push(':');
+        signature.push_str(code);
+    }
     for peer in &state.peers {
         signature.push('\n');
         signature.push_str(&peer.device_id);
@@ -332,7 +406,7 @@ fn action_item(mtm: MainThreadMarker, title: &str, tag: isize) -> Retained<NSMen
     };
     item.setTag(tag);
 
-    let target = new_target(mtm);
+    let target = shared_target(mtm);
     unsafe {
         item.setTarget(Some(&*target));
     }

@@ -97,48 +97,60 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
     let mut events = node.take_events().expect("the node hands out its events");
 
     let mut peers = Vec::new();
+    let mut pending_pairings: Vec<(String, String)> = Vec::new();
+    let mut share_rx_active = true;
+    let mut notif_rx_active = true;
 
     loop {
         tokio::select! {
-            Ok(share_event) = share_rx.recv() => {
-                match share_event {
-                    cosync_core::plugin::share::ShareEvent::Received {
-                        kind,
-                        name,
-                        path,
-                        content,
-                        ..
-                    } => {
-                        tracing::info!("received {kind}: {name}");
-                        if let Some(path) = path {
-                            let path_str = path.display().to_string();
+            share_res = share_rx.recv(), if share_rx_active => {
+                match share_res {
+                    Ok(share_event) => match share_event {
+                        cosync_core::plugin::share::ShareEvent::Received {
+                            kind,
+                            name,
+                            path,
+                            content,
+                            ..
+                        } => {
+                            tracing::info!("received {kind}: {name}");
+                            if let Some(path) = path {
+                                let path_str = path.display().to_string();
+                                show_notification(
+                                    &format!("CoSync: Received {name}"),
+                                    &format!("Saved to {path_str}"),
+                                );
+                            } else if let Some(text) = content {
+                                let _ = clipboard.write(&text);
+                                show_notification(
+                                    &format!("CoSync: Received {kind}"),
+                                    "Copied to clipboard",
+                                );
+                            }
+                        }
+                        cosync_core::plugin::share::ShareEvent::Completed { id } => {
+                            tracing::info!("share transfer {id} completed successfully");
                             show_notification(
-                                &format!("CoSync: Received {name}"),
-                                &format!("Saved to {path_str}"),
-                            );
-                        } else if let Some(text) = content {
-                            let _ = clipboard.write(&text);
-                            show_notification(
-                                &format!("CoSync: Received {kind}"),
-                                "Copied to clipboard",
+                                "CoSync: Transfer Complete",
+                                &format!("Transfer {id} completed successfully"),
                             );
                         }
+                        cosync_core::plugin::share::ShareEvent::Failed { id, error } => {
+                            tracing::warn!("share transfer {id} failed: {error}");
+                            show_notification("CoSync: Transfer Failed", &format!("Transfer {id}: {error}"));
+                        }
+                        _ => {}
+                    },
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
+                        tracing::warn!("share event stream lagged by {missed} events");
                     }
-                    cosync_core::plugin::share::ShareEvent::Completed { id } => {
-                        tracing::info!("share transfer {id} completed successfully");
-                        show_notification(
-                            "CoSync: Transfer Complete",
-                            &format!("Transfer {id} completed successfully"),
-                        );
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        tracing::debug!("share event stream closed");
+                        share_rx_active = false;
                     }
-                    cosync_core::plugin::share::ShareEvent::Failed { id, error } => {
-                        tracing::warn!("share transfer {id} failed: {error}");
-                        show_notification("CoSync: Transfer Failed", &format!("Transfer {id}: {error}"));
-                    }
-                    _ => {}
                 }
             }
-            notif_res = notif_rx.recv() => {
+            notif_res = notif_rx.recv(), if notif_rx_active => {
                 match notif_res {
                     Ok(notif_event) => match notif_event {
                         cosync_core::plugin::notification::NotificationEvent::Posted {
@@ -179,6 +191,7 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {
                         tracing::debug!("notification stream closed");
+                        notif_rx_active = false;
                     }
                 }
             }
@@ -186,28 +199,27 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                 match event {
                     NodeEvent::PeerConnected(peer) => {
                         tracing::info!("connected to {}", peer.name);
+                        pending_pairings.retain(|(id, _)| id != &peer.device_id);
+                        peers.retain(|p: &cosync_core::device::PeerDevice| p.device_id != peer.device_id);
                         peers.push(peer);
                     }
                     NodeEvent::PeerDisconnected { device_id } => {
                         peers.retain(|peer| peer.device_id != device_id);
+                        pending_pairings.retain(|(id, _)| id != &device_id);
                     }
                     NodeEvent::PairingNeeded { device_id, code } => {
-                        // The code is shown in the menu, so the user can
-                        // compare it with the other device.
                         tracing::info!("{device_id} wants to pair, code {code}");
-                        peers.retain(|peer| peer.device_id != device_id);
-                        peers.push(cosync_core::device::PeerDevice::new(
-                            &device_id,
-                            &format!("Pairing code {code}"),
-                            DeviceType::Unknown,
-                            [0; 32],
-                            [0; 32],
-                            Vec::new(),
-                            Vec::new(),
-                        ));
+                        show_notification(
+                            "CoSync: Pairing Request",
+                            &format!("Code: {code} - Verify code matches other device before confirming"),
+                        );
+                        pending_pairings.retain(|(id, _)| id != &device_id);
+                        pending_pairings.push((device_id, code));
                     }
                     NodeEvent::Paired { device_id } => {
                         tracing::info!("paired with {device_id}");
+                        pending_pairings.retain(|(id, _)| id != &device_id);
+                        show_notification("CoSync", "Device paired successfully");
                     }
                     NodeEvent::Notice(notice) => tracing::info!("{notice}"),
                     NodeEvent::UnhandledPacket { .. } => {}
@@ -215,6 +227,7 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
 
                 menu::publish(MenuState {
                     peers: peers.clone(),
+                    pending_pairings: pending_pairings.clone(),
                     status: String::new(),
                 });
             }
@@ -242,6 +255,33 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                                     }
                                 });
                             }
+                        });
+                    }
+                    Action::ConfirmPairing(device_id) => {
+                        tracing::info!("confirming pairing with {device_id}");
+                        if let Err(error) = node.confirm_pairing(&device_id) {
+                            tracing::warn!("could not confirm pairing: {error}");
+                            show_notification(
+                                "CoSync: Pairing Error",
+                                &format!("Could not confirm pairing: {error}"),
+                            );
+                        } else {
+                            pending_pairings.retain(|(id, _)| id != &device_id);
+                            menu::publish(MenuState {
+                                peers: peers.clone(),
+                                pending_pairings: pending_pairings.clone(),
+                                status: String::new(),
+                            });
+                        }
+                    }
+                    Action::RejectPairing(device_id) => {
+                        tracing::info!("rejecting pairing with {device_id}");
+                        let _ = node.reject_pairing(&device_id);
+                        pending_pairings.retain(|(id, _)| id != &device_id);
+                        menu::publish(MenuState {
+                            peers: peers.clone(),
+                            pending_pairings: pending_pairings.clone(),
+                            status: String::new(),
                         });
                     }
                     Action::Quit => {

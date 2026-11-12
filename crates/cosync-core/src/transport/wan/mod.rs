@@ -38,6 +38,8 @@ use broker::Broker;
 enum Command {
     /// Subscribe to a topic.
     Subscribe(String),
+    /// Unsubscribe from a topic.
+    Unsubscribe(String),
     /// Publish a payload to a topic.
     Publish(String, Vec<u8>),
 }
@@ -170,6 +172,20 @@ impl WanPublisher {
         Ok(())
     }
 
+    /// Unsubscribes from a topic on every broker.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the transport has stopped.
+    pub fn unsubscribe(&self, topic: &str) -> Result<()> {
+        for command in &self.commands {
+            command
+                .send(Command::Unsubscribe(topic.to_owned()))
+                .map_err(|_| TransportError::Unexpected("the transport has stopped".to_owned()))?;
+        }
+        Ok(())
+    }
+
     /// Publishes a payload to a topic on every broker.
     ///
     /// # Errors
@@ -253,6 +269,16 @@ async fn run_broker(
                             if let Err(error) =
                                 client.subscribe(topic, QoS::AtLeastOnce).await
                             {
+                                let _ = state.send(BrokerState::Disconnected {
+                                    broker: broker.name.to_owned(),
+                                    reason: error.to_string(),
+                                });
+                                break;
+                            }
+                        }
+                        Command::Unsubscribe(topic) => {
+                            subscribed.retain(|t| t != &topic);
+                            if let Err(error) = client.unsubscribe(topic).await {
                                 let _ = state.send(BrokerState::Disconnected {
                                     broker: broker.name.to_owned(),
                                     reason: error.to_string(),

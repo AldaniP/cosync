@@ -71,6 +71,7 @@ struct AndroidNodeState {
     events_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<NodeEvent>>>,
     share_rx: Mutex<Option<tokio::sync::broadcast::Receiver<ShareEvent>>>,
     notification_rx: Mutex<Option<tokio::sync::broadcast::Receiver<NotificationEvent>>>,
+    last_polled_clipboard_ver: Mutex<u64>,
 }
 
 static NODE_STATE: OnceLock<AndroidNodeState> = OnceLock::new();
@@ -146,6 +147,7 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
                 events_rx: Mutex::new(Some(events_rx)),
                 share_rx: Mutex::new(Some(share_rx)),
                 notification_rx: Mutex::new(Some(notification_rx)),
+                last_polled_clipboard_ver: Mutex::new(0),
             };
 
             let _ = NODE_STATE.set(state);
@@ -193,6 +195,18 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePollEvent<'cal
                 return Ok(empty.into_raw());
             }
         };
+
+        // 0. Check Clipboard updates
+        if let Ok(mut last_ver_guard) = state.last_polled_clipboard_ver.lock() {
+            let current_ver = state.clipboard.change_token().unwrap_or(0);
+            if current_ver > *last_ver_guard {
+                *last_ver_guard = current_ver;
+                if let Some(text) = state.clipboard.read() {
+                    let jstr = JString::from_str(env, format!("CLIPBOARD_RECEIVED|{text}"))?;
+                    return Ok(jstr.into_raw());
+                }
+            }
+        }
 
         // 1. Check NodeEvent
         if let Ok(mut lock) = state.events_rx.lock() {
@@ -440,7 +454,7 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeSendFile<'call
             }
         };
 
-        let (sender, share_clone) = {
+        let (sender, share_clone, targets) = {
             let lock = match state.node.lock() {
                 Ok(l) => l,
                 Err(_) => {
@@ -455,15 +469,30 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeSendFile<'call
                     return Ok(empty.into_raw());
                 }
             };
-            (node.plugin_sender(), state.share.clone())
+            let targets: Vec<String> = if device_id.is_empty() {
+                node.peers().into_iter().map(|p| p.device_id).collect()
+            } else {
+                vec![device_id]
+            };
+            (node.plugin_sender(), state.share.clone(), targets)
         };
 
         let target_path = PathBuf::from(file_path);
 
         let transfer_res = state._runtime.block_on(async move {
-            share_clone
-                .send_file(&sender, &device_id, &target_path)
-                .await
+            let mut last_id = String::new();
+            for target in &targets {
+                if let Ok(id) = share_clone.send_file(&sender, target, &target_path).await {
+                    last_id = id;
+                }
+            }
+            if last_id.is_empty() {
+                Err(crate::transport::error::TransportError::Unexpected(
+                    "transfer failed or no peers connected".into(),
+                ))
+            } else {
+                Ok(last_id)
+            }
         });
 
         match transfer_res {
@@ -500,7 +529,7 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeSendText<'call
                 None => return Ok(JNI_FALSE),
             };
 
-            let (sender, share_clone) = {
+            let (sender, share_clone, targets) = {
                 let lock = match state.node.lock() {
                     Ok(l) => l,
                     Err(_) => return Ok(JNI_FALSE),
@@ -509,17 +538,28 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeSendText<'call
                     Some(n) => n,
                     None => return Ok(JNI_FALSE),
                 };
-                (node.plugin_sender(), state.share.clone())
+                let targets: Vec<String> = if device_id.is_empty() {
+                    node.peers().into_iter().map(|p| p.device_id).collect()
+                } else {
+                    vec![device_id]
+                };
+                (node.plugin_sender(), state.share.clone(), targets)
             };
 
             let is_url = j_is_url != JNI_FALSE;
-            let res = if is_url {
-                share_clone.send_url(&sender, &device_id, &text)
-            } else {
-                share_clone.send_text(&sender, &device_id, &text)
-            };
+            let mut sent_any = false;
+            for target in &targets {
+                let res = if is_url {
+                    share_clone.send_url(&sender, target, &text)
+                } else {
+                    share_clone.send_text(&sender, target, &text)
+                };
+                if res.is_ok() {
+                    sent_any = true;
+                }
+            }
 
-            if res.is_ok() {
+            if sent_any {
                 Ok(JNI_TRUE)
             } else {
                 Ok(JNI_FALSE)
@@ -577,7 +617,7 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePostNotificati
                 None => return Ok(JNI_FALSE),
             };
 
-            let sender = {
+            let (sender, peers) = {
                 let lock = match state.node.lock() {
                     Ok(l) => l,
                     Err(_) => return Ok(JNI_FALSE),
@@ -586,7 +626,8 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePostNotificati
                     Some(n) => n,
                     None => return Ok(JNI_FALSE),
                 };
-                node.plugin_sender()
+                let peer_ids: Vec<String> = node.peers().into_iter().map(|p| p.device_id).collect();
+                (node.plugin_sender(), peer_ids)
             };
 
             let notification = NotificationPayload {
@@ -602,7 +643,7 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePostNotificati
 
             let res = state
                 .notification
-                .post_notification(&sender, None, &[], notification);
+                .post_notification(&sender, None, &peers, notification);
 
             if res.is_ok() {
                 Ok(JNI_TRUE)
@@ -633,7 +674,7 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeDismissNotific
                 None => return Ok(JNI_FALSE),
             };
 
-            let sender = {
+            let (sender, targets) = {
                 let lock = match state.node.lock() {
                     Ok(l) => l,
                     Err(_) => return Ok(JNI_FALSE),
@@ -642,14 +683,26 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeDismissNotific
                     Some(n) => n,
                     None => return Ok(JNI_FALSE),
                 };
-                node.plugin_sender()
+                let targets: Vec<String> = if target.is_empty() {
+                    node.peers().into_iter().map(|p| p.device_id).collect()
+                } else {
+                    vec![target]
+                };
+                (node.plugin_sender(), targets)
             };
 
-            if state
-                .notification
-                .dismiss_notification(&sender, &target, &id)
-                .is_ok()
-            {
+            let mut sent_any = false;
+            for t in &targets {
+                if state
+                    .notification
+                    .dismiss_notification(&sender, t, &id)
+                    .is_ok()
+                {
+                    sent_any = true;
+                }
+            }
+
+            if sent_any {
                 Ok(JNI_TRUE)
             } else {
                 Ok(JNI_FALSE)
