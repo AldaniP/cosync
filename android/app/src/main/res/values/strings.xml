@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">CoSync</string>
+    <string name="tile_label">Send to CoSync</string>
 </resources>
