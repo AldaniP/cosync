@@ -2,17 +2,22 @@
 //!
 //! The handshake happens in the clear, because the session keys do not exist
 //! yet. Everything after it is sealed.
+//!
+//! A link is split into a writing and a reading half, so one task can send
+//! while another receives.
 
 use std::net::SocketAddr;
 
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
 
 use crate::crypto::handshake::{Hello, IdentityMessage};
-use crate::crypto::{DeviceIdentity, PinnedPeer, Session};
+use crate::crypto::{DeviceIdentity, PinnedPeer, Session, SessionReceiver, SessionSender};
 use crate::device::{DeviceType, TrustStore};
 use crate::protocol::{Body, Packet, PacketType};
 use crate::transport::error::{Result, TransportError};
 use crate::transport::frame_io::{read_frame, read_sealed, write_frame, write_sealed};
+use crate::transport::Capabilities;
 
 /// What we learned about the peer during the handshake.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,8 +41,26 @@ pub struct PeerInfo {
 /// An encrypted connection to a peer.
 #[derive(Debug)]
 pub struct Link {
-    stream: TcpStream,
-    session: Session,
+    reader: OwnedReadHalf,
+    writer: OwnedWriteHalf,
+    sender: SessionSender,
+    receiver: SessionReceiver,
+    buffer: Vec<u8>,
+    peer: PeerInfo,
+}
+
+/// The writing half of a link.
+#[derive(Debug)]
+pub struct LinkWriter {
+    stream: OwnedWriteHalf,
+    session: SessionSender,
+}
+
+/// The reading half of a link.
+#[derive(Debug)]
+pub struct LinkReader {
+    stream: OwnedReadHalf,
+    session: SessionReceiver,
     buffer: Vec<u8>,
     peer: PeerInfo,
 }
@@ -55,20 +78,23 @@ impl Link {
         name: &str,
         device_type: DeviceType,
         trust: &TrustStore,
+        capabilities: &Capabilities,
     ) -> Result<(Self, Option<String>)> {
         let stream = TcpStream::connect(addr).await?;
         stream.set_nodelay(true)?;
 
-        let outcome = handshake(stream, identity, name, device_type, trust).await?;
+        let outcome = handshake(stream, identity, name, device_type, trust, capabilities).await?;
 
         let link = Self {
-            stream: outcome.0,
-            session: outcome.1,
+            reader: outcome.0,
+            writer: outcome.1,
+            sender: outcome.2,
+            receiver: outcome.3,
             buffer: Vec::new(),
-            peer: outcome.2,
+            peer: outcome.4,
         };
 
-        Ok((link, outcome.3))
+        Ok((link, outcome.5))
     }
 
     /// Accepts an incoming connection and performs the handshake.
@@ -82,19 +108,22 @@ impl Link {
         name: &str,
         device_type: DeviceType,
         trust: &TrustStore,
+        capabilities: &Capabilities,
     ) -> Result<(Self, Option<String>)> {
         stream.set_nodelay(true)?;
 
-        let outcome = handshake(stream, identity, name, device_type, trust).await?;
+        let outcome = handshake(stream, identity, name, device_type, trust, capabilities).await?;
 
         let link = Self {
-            stream: outcome.0,
-            session: outcome.1,
+            reader: outcome.0,
+            writer: outcome.1,
+            sender: outcome.2,
+            receiver: outcome.3,
             buffer: Vec::new(),
-            peer: outcome.2,
+            peer: outcome.4,
         };
 
-        Ok((link, outcome.3))
+        Ok((link, outcome.5))
     }
 
     /// What we know about the peer.
@@ -103,20 +132,24 @@ impl Link {
         &self.peer
     }
 
-    /// The address of the peer.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the socket address cannot be read.
-    pub fn peer_addr(&self) -> Result<SocketAddr> {
-        Ok(self.stream.peer_addr()?)
+    /// Splits the link into its two halves.
+    #[must_use]
+    pub fn split(self) -> (LinkWriter, LinkReader) {
+        let writer = LinkWriter {
+            stream: self.writer,
+            session: self.sender,
+        };
+        let reader = LinkReader {
+            stream: self.reader,
+            session: self.receiver,
+            buffer: self.buffer,
+            peer: self.peer,
+        };
+        (writer, reader)
     }
+}
 
-    /// The session, for example to reach the file transfer key.
-    pub fn session(&mut self) -> &mut Session {
-        &mut self.session
-    }
-
+impl LinkWriter {
     /// Sends a packet.
     ///
     /// # Errors
@@ -126,7 +159,9 @@ impl Link {
         let body = packet.body().encode()?;
         write_sealed(&mut self.stream, &mut self.session, packet.ptype(), &body).await
     }
+}
 
+impl LinkReader {
     /// Receives a packet.
     ///
     /// # Errors
@@ -137,30 +172,45 @@ impl Link {
             read_sealed(&mut self.stream, &mut self.session, &mut self.buffer).await?;
         Ok(Packet::with_body(ptype, Body::decode(&body)?))
     }
+
+    /// What we know about the peer.
+    #[must_use]
+    pub fn peer(&self) -> &PeerInfo {
+        &self.peer
+    }
 }
 
 /// Runs the handshake over an established stream.
 ///
-/// The tuple is `(stream, session, peer info, sas)`.
+/// The tuple is `(reader, writer, sender, receiver, peer info, sas)`.
+#[allow(clippy::type_complexity)]
 async fn handshake(
-    mut stream: TcpStream,
+    stream: TcpStream,
     identity: &DeviceIdentity,
     name: &str,
     device_type: DeviceType,
     trust: &TrustStore,
-) -> Result<(TcpStream, Session, PeerInfo, Option<String>)> {
+    capabilities: &Capabilities,
+) -> Result<(
+    OwnedReadHalf,
+    OwnedWriteHalf,
+    SessionSender,
+    SessionReceiver,
+    PeerInfo,
+    Option<String>,
+)> {
     let mut handshake = crate::crypto::Handshake::new(identity, name, device_type.as_str())?;
+    handshake.set_capabilities(capabilities.incoming.clone(), capabilities.outgoing.clone());
     let mut buffer = Vec::new();
 
-    // Round one: both sides announce their public material.
-    let hello_packet = Packet::with_body(PacketType::Hello, handshake.local_hello().to_body());
-    write_frame(
-        &mut stream,
-        &crate::protocol::Frame::new(PacketType::Hello, hello_packet.body().encode()?)?,
-    )
-    .await?;
+    let (mut reader, mut writer) = stream.into_split();
 
-    let peer_hello_frame = read_frame(&mut stream, &mut buffer).await?;
+    // Round one: both sides announce their public material.
+    let hello_body = handshake.local_hello().to_body().encode()?;
+    let hello_frame = crate::protocol::Frame::new(PacketType::Hello, hello_body)?;
+    write_frame(&mut writer, &hello_frame).await?;
+
+    let peer_hello_frame = read_frame(&mut reader, &mut buffer).await?;
     if peer_hello_frame.ptype() != PacketType::Hello {
         return Err(TransportError::Unexpected(format!(
             "expected HELLO, got {}",
@@ -174,14 +224,11 @@ async fn handshake(
     let pin: Option<PinnedPeer> = trust.pin_for(&handshake.peer_device_id()?);
 
     // Round two: the signature over the transcript.
-    let identity_message = handshake.local_identity_message()?;
-    write_frame(
-        &mut stream,
-        &crate::protocol::Frame::new(PacketType::Identity, identity_message.to_body().encode()?)?,
-    )
-    .await?;
+    let identity_body = handshake.local_identity_message()?.to_body().encode()?;
+    let identity_frame = crate::protocol::Frame::new(PacketType::Identity, identity_body)?;
+    write_frame(&mut writer, &identity_frame).await?;
 
-    let peer_identity_frame = read_frame(&mut stream, &mut buffer).await?;
+    let peer_identity_frame = read_frame(&mut reader, &mut buffer).await?;
     if peer_identity_frame.ptype() != PacketType::Identity {
         return Err(TransportError::Unexpected(format!(
             "expected IDENTITY, got {}",
@@ -191,7 +238,7 @@ async fn handshake(
     let peer_identity = IdentityMessage::from_body(&Body::decode(peer_identity_frame.body())?)?;
     handshake.set_peer_identity(peer_identity, pin.as_ref())?;
 
-    let session = handshake.finish()?;
+    let session: Session = handshake.finish()?;
 
     let peer_hello = handshake.peer_hello()?;
     let peer = PeerInfo {
@@ -211,5 +258,7 @@ async fn handshake(
         None
     };
 
-    Ok((stream, session, peer, sas))
+    let (sender, receiver) = session.split();
+
+    Ok((reader, writer, sender, receiver, peer, sas))
 }

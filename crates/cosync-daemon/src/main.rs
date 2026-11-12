@@ -41,6 +41,7 @@ async fn run() -> Result<()> {
             name,
             port,
             accept_first,
+            clipboard,
         } => {
             let name = name.unwrap_or_else(host_name);
             run::run(run::Options {
@@ -48,6 +49,7 @@ async fn run() -> Result<()> {
                 device_type: DeviceType::Desktop,
                 port,
                 accept_first,
+                clipboard: clipboard.map(std::path::PathBuf::from),
             })
             .await?;
         }

@@ -31,6 +31,8 @@ pub enum Command {
         port: u16,
         /// Accept a new peer without asking for a confirmation.
         accept_first: bool,
+        /// A file to use as the clipboard.
+        clipboard: Option<String>,
     },
     /// Encode or decode a wire frame.
     Frame {
@@ -59,11 +61,12 @@ COMMANDS:
     help                 Print this message
 
 RUN:
-    cosync run [--name NAME] [--port PORT] [--accept-first]
+    cosync run [--name NAME] [--port PORT] [--accept-first] [--clipboard FILE]
 
     --name         The name other devices see (default: the host name)
     --port         The TCP port to listen on (default: a free one)
     --accept-first Accept a new peer without asking for a confirmation
+    --clipboard    A file to use as the clipboard
 
 TRUST:
     cosync trust list              List the pinned peers
@@ -120,6 +123,7 @@ fn parse_run(args: impl Iterator<Item = String>) -> Result<Command> {
     let mut name = None;
     let mut port = 0u16;
     let mut accept_first = false;
+    let mut clipboard: Option<String> = None;
 
     let mut args = args.peekable();
     while let Some(argument) = args.next() {
@@ -139,6 +143,12 @@ fn parse_run(args: impl Iterator<Item = String>) -> Result<Command> {
                     .map_err(|_| anyhow::anyhow!("--port {value} is not a valid port"))?;
             }
             "--accept-first" => accept_first = true,
+            "--clipboard" => {
+                clipboard = Some(
+                    args.next()
+                        .ok_or_else(|| anyhow::anyhow!("--clipboard needs a value"))?,
+                );
+            }
             other => bail!("run: unknown option {other:?}\n\n{USAGE}"),
         }
     }
@@ -147,6 +157,7 @@ fn parse_run(args: impl Iterator<Item = String>) -> Result<Command> {
         name,
         port,
         accept_first,
+        clipboard,
     })
 }
 
@@ -195,6 +206,7 @@ mod tests {
                 name: Some("Alpha".to_owned()),
                 port: 1234,
                 accept_first: true,
+                clipboard: None,
             }
         );
     }
@@ -207,6 +219,7 @@ mod tests {
                 name: None,
                 port: 0,
                 accept_first: false,
+                clipboard: None,
             }
         );
     }

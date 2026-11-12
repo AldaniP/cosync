@@ -280,6 +280,10 @@ Each side advertises two lists in its `IDENTITY` frame:
 A plugin is active on a peer when `caps_out ∩ peer.caps_in` is non-empty **or**
 `caps_in ∩ peer.caps_out` is non-empty.
 
+The lists are part of the handshake, so a peer that cannot use a feature
+never has it offered. The clipboard plugin, for example, only sends to peers
+that advertised `cosync.clipboard.set` in their `caps_in`.
+
 ---
 
 ## 7. File transfer *(planned — M3)*

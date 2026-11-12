@@ -98,57 +98,63 @@ fn the_roles_are_opposite() {
 
 #[test]
 fn encrypted_frames_travel_in_both_directions() {
-    let mut outcome = handshake([3; 32], [4; 32], None);
+    let outcome = handshake([3; 32], [4; 32], None);
+    let (mut send_a, mut recv_a) = outcome.session_a.split();
+    let (mut send_b, mut recv_b) = outcome.session_b.split();
 
     let header = [0x42u8; HEADER_LEN];
     let message = b"clipboard contents";
 
-    let sealed = outcome.session_a.seal(&header, message).expect("seals");
-    let opened = outcome.session_b.open(&header, &sealed).expect("opens");
+    let sealed = send_a.seal(&header, message).expect("seals");
+    let opened = recv_b.open(&header, &sealed).expect("opens");
     assert_eq!(opened, message);
 
     let reply = b"and back again";
-    let sealed = outcome.session_b.seal(&header, reply).expect("seals");
-    let opened = outcome.session_a.open(&header, &sealed).expect("opens");
+    let sealed = send_b.seal(&header, reply).expect("seals");
+    let opened = recv_a.open(&header, &sealed).expect("opens");
     assert_eq!(opened, reply);
 }
 
 #[test]
 fn a_third_party_cannot_join_the_session() {
-    let mut outcome = handshake([5; 32], [6; 32], None);
+    let outcome = handshake([5; 32], [6; 32], None);
 
     // An eavesdropper that knows the public keys but not the ephemeral
     // secrets cannot produce a frame that opens.
-    let mut impostor = cosync_core::crypto::Session::new(
+    let impostor = cosync_core::crypto::Session::new(
         outcome.session_a.role(),
         [0xFF; 32],
         [0xFF; 32],
         [0xFF; 32],
     );
+    let (mut impostor_send, _impostor_recv) = impostor.split();
+    let (_send_b, mut recv_b) = outcome.session_b.split();
 
     let header = [0u8; HEADER_LEN];
-    let forged = impostor.seal(&header, b"forged").expect("seals");
+    let forged = impostor_send.seal(&header, b"forged").expect("seals");
     assert!(matches!(
-        outcome.session_b.open(&header, &forged),
+        recv_b.open(&header, &forged),
         Err(CryptoError::DecryptionFailed)
     ));
 }
 
 #[test]
 fn a_genuine_frame_does_not_open_for_an_impostor() {
-    let mut outcome = handshake([5; 32], [6; 32], None);
+    let outcome = handshake([5; 32], [6; 32], None);
 
-    let mut impostor = cosync_core::crypto::Session::new(
+    let impostor = cosync_core::crypto::Session::new(
         outcome.session_a.role(),
         [0xFF; 32],
         [0xFF; 32],
         [0xFF; 32],
     );
+    let (_impostor_send, mut impostor_recv) = impostor.split();
+    let (mut send_a, _recv_a) = outcome.session_a.split();
 
     let header = [0u8; HEADER_LEN];
-    let genuine = outcome.session_a.seal(&header, b"genuine").expect("seals");
+    let genuine = send_a.seal(&header, b"genuine").expect("seals");
 
-    assert!(impostor.open(&header, &genuine).is_err());
+    assert!(impostor_recv.open(&header, &genuine).is_err());
 }
 
 #[test]

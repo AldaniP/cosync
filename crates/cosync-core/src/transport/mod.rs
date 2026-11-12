@@ -81,6 +81,18 @@ impl Endpoint {
     }
 }
 
+/// The plugin packet types a device can receive and send.
+///
+/// They are advertised in the handshake, so a peer knows which features are
+/// worth offering.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Capabilities {
+    /// The packet types this device can receive.
+    pub incoming: Vec<String>,
+    /// The packet types this device can send.
+    pub outgoing: Vec<String>,
+}
+
 /// A way of reaching peers.
 pub trait Transport: Send + Sync {
     /// Which transport this is.

@@ -29,6 +29,8 @@
 
 pub mod crypto;
 pub mod device;
+pub mod node;
+pub mod plugin;
 pub mod protocol;
 pub mod store;
 pub mod transport;

@@ -56,13 +56,32 @@ impl std::fmt::Debug for Direction {
 }
 
 /// An established, encrypted session.
+///
+/// The session is split into a sending and a receiving half so that one task
+/// can read while another writes. The two halves use different keys and
+/// different labels, so a frame can never be replayed into the other
+/// direction.
 #[derive(Debug)]
 pub struct Session {
-    send: Direction,
-    recv: Direction,
+    sender: SessionSender,
+    receiver: SessionReceiver,
     file_key: [u8; 32],
-    tx_counter: u64,
-    rx_counter: u64,
+}
+
+/// The sending half of a session.
+#[derive(Debug, Clone)]
+pub struct SessionSender {
+    key: [u8; 32],
+    label: [u8; 4],
+    counter: u64,
+}
+
+/// The receiving half of a session.
+#[derive(Debug, Clone)]
+pub struct SessionReceiver {
+    key: [u8; 32],
+    label: [u8; 4],
+    counter: u64,
 }
 
 impl Session {
@@ -101,12 +120,24 @@ impl Session {
         };
 
         Self {
-            send,
-            recv,
+            sender: SessionSender {
+                key: send.key,
+                label: send.label,
+                counter: 0,
+            },
+            receiver: SessionReceiver {
+                key: recv.key,
+                label: recv.label,
+                counter: 0,
+            },
             file_key,
-            tx_counter: 0,
-            rx_counter: 0,
         }
+    }
+
+    /// Splits the session into its two halves.
+    #[must_use]
+    pub fn split(self) -> (SessionSender, SessionReceiver) {
+        (self.sender, self.receiver)
     }
 
     /// The key used for file transfer chunks.
@@ -118,13 +149,15 @@ impl Session {
     /// The role this device plays in the session.
     #[must_use]
     pub fn role(&self) -> Role {
-        if self.send.label == LABEL_C2S {
+        if self.sender.label == LABEL_C2S {
             Role::Client
         } else {
             Role::Server
         }
     }
+}
 
+impl SessionSender {
     /// Seals a frame.
     ///
     /// `header` is the 12 byte frame header, which is authenticated as
@@ -134,14 +167,14 @@ impl Session {
     ///
     /// Returns an error when the counter is exhausted or encryption fails.
     pub fn seal(&mut self, header: &[u8; HEADER_LEN], plaintext: &[u8]) -> Result<Vec<u8>> {
-        let counter = self.tx_counter;
-        self.tx_counter = self
-            .tx_counter
+        let counter = self.counter;
+        self.counter = self
+            .counter
             .checked_add(1)
             .ok_or(CryptoError::CounterExhausted)?;
 
-        let nonce = build_nonce(&self.send.label, counter);
-        let cipher = ChaCha20Poly1305::new(&Key::from(self.send.key));
+        let nonce = build_nonce(&self.label, counter);
+        let cipher = ChaCha20Poly1305::new(&Key::from(self.key));
 
         cipher
             .encrypt(
@@ -153,7 +186,9 @@ impl Session {
             )
             .map_err(|_| CryptoError::KeyDerivation("encryption failed".to_owned()))
     }
+}
 
+impl SessionReceiver {
     /// Opens a frame.
     ///
     /// The receive counter advances even when the frame fails to decrypt, so
@@ -163,14 +198,14 @@ impl Session {
     ///
     /// Returns [`CryptoError::DecryptionFailed`] when authentication fails.
     pub fn open(&mut self, header: &[u8; HEADER_LEN], ciphertext: &[u8]) -> Result<Vec<u8>> {
-        let counter = self.rx_counter;
-        self.rx_counter = self
-            .rx_counter
+        let counter = self.counter;
+        self.counter = self
+            .counter
             .checked_add(1)
             .ok_or(CryptoError::CounterExhausted)?;
 
-        let nonce = build_nonce(&self.recv.label, counter);
-        let cipher = ChaCha20Poly1305::new(&Key::from(self.recv.key));
+        let nonce = build_nonce(&self.label, counter);
+        let cipher = ChaCha20Poly1305::new(&Key::from(self.key));
 
         cipher
             .decrypt(
@@ -207,89 +242,109 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let (mut client, mut server) = pair();
+        let (client, server) = pair();
+        let (mut client_send, mut client_recv) = client.split();
+        let (mut server_send, mut server_recv) = server.split();
         let header = [0xAAu8; HEADER_LEN];
         let plaintext = b"hello clipboard";
 
-        let sealed = client.seal(&header, plaintext).expect("seals");
-        let opened = server.open(&header, &sealed).expect("opens");
+        let sealed = client_send.seal(&header, plaintext).expect("seals");
+        let opened = server_recv.open(&header, &sealed).expect("opens");
 
+        assert_eq!(opened, plaintext);
+
+        // And the other direction.
+        let sealed = server_send.seal(&header, plaintext).expect("seals");
+        let opened = client_recv.open(&header, &sealed).expect("opens");
         assert_eq!(opened, plaintext);
     }
 
     #[test]
     fn ciphertext_differs_from_plaintext() {
-        let (mut client, _server) = pair();
-        let sealed = client.seal(&[0u8; HEADER_LEN], b"secret").expect("seals");
+        let (client, _server) = pair();
+        let (mut client_send, _recv) = client.split();
+        let sealed = client_send
+            .seal(&[0u8; HEADER_LEN], b"secret")
+            .expect("seals");
         assert_ne!(sealed, b"secret");
         assert!(!sealed.windows(6).any(|w| w == b"secret"));
     }
 
     #[test]
     fn tampering_with_the_ciphertext_is_detected() {
-        let (mut client, mut server) = pair();
+        let (client, server) = pair();
+        let (mut client_send, _recv) = client.split();
+        let (_send, mut server_recv) = server.split();
         let header = [0x01u8; HEADER_LEN];
-        let mut sealed = client.seal(&header, b"payload").expect("seals");
+        let mut sealed = client_send.seal(&header, b"payload").expect("seals");
 
         let last = sealed.len() - 1;
         sealed[last] ^= 0x01;
 
         assert_eq!(
-            server.open(&header, &sealed),
+            server_recv.open(&header, &sealed),
             Err(CryptoError::DecryptionFailed)
         );
     }
 
     #[test]
     fn tampering_with_the_header_is_detected() {
-        let (mut client, mut server) = pair();
+        let (client, server) = pair();
+        let (mut client_send, _recv) = client.split();
+        let (_send, mut server_recv) = server.split();
         let header = [0x01u8; HEADER_LEN];
-        let sealed = client.seal(&header, b"payload").expect("seals");
+        let sealed = client_send.seal(&header, b"payload").expect("seals");
 
         let mut tampered = header;
         tampered[5] = 0xFF;
         assert_eq!(
-            server.open(&tampered, &sealed),
+            server_recv.open(&tampered, &sealed),
             Err(CryptoError::DecryptionFailed)
         );
     }
 
     #[test]
     fn a_frame_cannot_be_replayed() {
-        let (mut client, mut server) = pair();
+        let (client, server) = pair();
+        let (mut client_send, _recv) = client.split();
+        let (_send, mut server_recv) = server.split();
         let header = [0x01u8; HEADER_LEN];
-        let sealed = client.seal(&header, b"once").expect("seals");
+        let sealed = client_send.seal(&header, b"once").expect("seals");
 
-        assert!(server.open(&header, &sealed).is_ok());
+        assert!(server_recv.open(&header, &sealed).is_ok());
         // The second attempt uses the next counter and must fail.
         assert_eq!(
-            server.open(&header, &sealed),
+            server_recv.open(&header, &sealed),
             Err(CryptoError::DecryptionFailed)
         );
     }
 
     #[test]
     fn the_counter_advances_per_frame() {
-        let (mut client, mut server) = pair();
+        let (client, server) = pair();
+        let (mut client_send, _recv) = client.split();
+        let (_send, mut server_recv) = server.split();
         let header = [0u8; HEADER_LEN];
 
         for index in 0..5u8 {
             let message = vec![index; 4];
-            let sealed = client.seal(&header, &message).expect("seals");
-            assert_eq!(server.open(&header, &sealed).expect("opens"), message);
+            let sealed = client_send.seal(&header, &message).expect("seals");
+            assert_eq!(server_recv.open(&header, &sealed).expect("opens"), message);
         }
     }
 
     #[test]
     fn a_client_cannot_decrypt_its_own_frame_as_the_server_would() {
-        let (mut client, _server) = pair();
+        let (client, _server) = pair();
+        let (mut client_send, _recv) = client.split();
         let header = [0u8; HEADER_LEN];
-        let sealed = client.seal(&header, b"payload").expect("seals");
+        let sealed = client_send.seal(&header, b"payload").expect("seals");
 
         // A second client session would use the wrong key and label.
-        let mut other = Session::new(Role::Client, [0x11u8; 32], [0x22u8; 32], [0x33u8; 32]);
+        let other = Session::new(Role::Client, [0x11u8; 32], [0x22u8; 32], [0x33u8; 32]);
+        let (_send, mut other_recv) = other.split();
         assert_eq!(
-            other.open(&header, &sealed),
+            other_recv.open(&header, &sealed),
             Err(CryptoError::DecryptionFailed)
         );
     }

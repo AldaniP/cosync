@@ -10,6 +10,7 @@ use cosync_core::crypto::DeviceIdentity;
 use cosync_core::device::{DeviceType, TrustStore, TrustedPeer};
 use cosync_core::protocol::PacketType;
 use cosync_core::transport::lan::Link;
+use cosync_core::transport::Capabilities;
 use tokio::net::TcpListener;
 
 /// Starts a listener and returns its address.
@@ -43,13 +44,28 @@ async fn two_links_handshake_and_exchange_packets() {
         let trust = trust.clone();
         async move {
             let (stream, _) = listener.accept().await.expect("accepts");
-            Link::accept(stream, &identity_b, "Beta", DeviceType::Phone, &trust).await
+            Link::accept(
+                stream,
+                &identity_b,
+                "Beta",
+                DeviceType::Phone,
+                &trust,
+                &Capabilities::default(),
+            )
+            .await
         }
     });
 
-    let client = Link::connect(address, &identity_a, "Alpha", DeviceType::Desktop, &trust)
-        .await
-        .expect("connects");
+    let client = Link::connect(
+        address,
+        &identity_a,
+        "Alpha",
+        DeviceType::Desktop,
+        &trust,
+        &Capabilities::default(),
+    )
+    .await
+    .expect("connects");
 
     let (server, server_sas) = server.await.expect("joins").expect("handshakes");
     let (client, client_sas) = client;
@@ -68,23 +84,23 @@ async fn two_links_handshake_and_exchange_packets() {
     assert_eq!(client_code.len(), 6);
 
     // Packets travel in both directions over the encrypted session.
-    let mut client = client;
-    let mut server = server;
+    let (mut client_send, mut client_recv) = client.split();
+    let (mut server_send, mut server_recv) = server.split();
 
     let mut packet = cosync_core::protocol::Packet::data("cosync.ping");
     packet.body_mut().insert_str("message", "hello there");
-    client.send(&packet).await.expect("sends");
+    client_send.send(&packet).await.expect("sends");
 
-    let received = server.recv().await.expect("receives");
+    let received = server_recv.recv().await.expect("receives");
     assert_eq!(received.ptype(), PacketType::Data);
     assert_eq!(received.plugin_type(), Some("cosync.ping"));
     assert_eq!(received.body().get_str("message"), Some("hello there"));
 
     let mut reply = cosync_core::protocol::Packet::data("cosync.pong");
     reply.body_mut().insert_str("message", "and back");
-    server.send(&reply).await.expect("sends");
+    server_send.send(&reply).await.expect("sends");
 
-    let received = client.recv().await.expect("receives");
+    let received = client_recv.recv().await.expect("receives");
     assert_eq!(received.body().get_str("message"), Some("and back"));
 }
 
@@ -105,13 +121,28 @@ async fn a_pinned_peer_needs_no_confirmation() {
         let trust = trust.clone();
         async move {
             let (stream, _) = listener.accept().await.expect("accepts");
-            Link::accept(stream, &identity_b, "Beta", DeviceType::Phone, &trust).await
+            Link::accept(
+                stream,
+                &identity_b,
+                "Beta",
+                DeviceType::Phone,
+                &trust,
+                &Capabilities::default(),
+            )
+            .await
         }
     });
 
-    let client = Link::connect(address, &identity_a, "Alpha", DeviceType::Desktop, &trust)
-        .await
-        .expect("connects");
+    let client = Link::connect(
+        address,
+        &identity_a,
+        "Alpha",
+        DeviceType::Desktop,
+        &trust,
+        &Capabilities::default(),
+    )
+    .await
+    .expect("connects");
 
     let (server, server_sas) = server.await.expect("joins").expect("handshakes");
     let (client, client_sas) = client;
@@ -120,13 +151,13 @@ async fn a_pinned_peer_needs_no_confirmation() {
     assert!(server_sas.is_none(), "a pinned peer needs no code");
 
     // The link still works.
-    let mut client = client;
-    let mut server = server;
-    client
+    let (mut client_send, _client_recv) = client.split();
+    let (_server_send, mut server_recv) = server.split();
+    client_send
         .send(&cosync_core::protocol::Packet::data("cosync.ping"))
         .await
         .expect("sends");
-    server.recv().await.expect("receives");
+    server_recv.recv().await.expect("receives");
 }
 
 #[tokio::test]
@@ -146,13 +177,28 @@ async fn an_unknown_peer_is_asked_to_confirm_rather_than_refused() {
         let trust = trust.clone();
         async move {
             let (stream, _) = listener.accept().await.expect("accepts");
-            Link::accept(stream, &identity_b, "Beta", DeviceType::Phone, &trust).await
+            Link::accept(
+                stream,
+                &identity_b,
+                "Beta",
+                DeviceType::Phone,
+                &trust,
+                &Capabilities::default(),
+            )
+            .await
         }
     });
 
-    let client = Link::connect(address, &identity_a, "Alpha", DeviceType::Desktop, &trust)
-        .await
-        .expect("connects");
+    let client = Link::connect(
+        address,
+        &identity_a,
+        "Alpha",
+        DeviceType::Desktop,
+        &trust,
+        &Capabilities::default(),
+    )
+    .await
+    .expect("connects");
     let (server, _) = server.await.expect("joins").expect("handshakes");
     let (client, client_sas) = client;
 
@@ -160,13 +206,13 @@ async fn an_unknown_peer_is_asked_to_confirm_rather_than_refused() {
     // being refused. The user decides whether to trust it.
     assert!(client_sas.is_some(), "an unknown peer needs a code");
 
-    let mut client = client;
-    let mut server = server;
-    client
+    let (mut client_send, _client_recv) = client.split();
+    let (_server_send, mut server_recv) = server.split();
+    client_send
         .send(&cosync_core::protocol::Packet::data("cosync.ping"))
         .await
         .expect("sends");
-    server.recv().await.expect("receives");
+    server_recv.recv().await.expect("receives");
 }
 
 #[tokio::test]
@@ -194,11 +240,27 @@ async fn a_corrupted_pin_is_refused() {
         let trust = trust.clone();
         async move {
             let (stream, _) = listener.accept().await.expect("accepts");
-            Link::accept(stream, &identity_b, "Beta", DeviceType::Phone, &trust).await
+            Link::accept(
+                stream,
+                &identity_b,
+                "Beta",
+                DeviceType::Phone,
+                &trust,
+                &Capabilities::default(),
+            )
+            .await
         }
     });
 
-    let client = Link::connect(address, &identity_a, "Alpha", DeviceType::Desktop, &trust).await;
+    let client = Link::connect(
+        address,
+        &identity_a,
+        "Alpha",
+        DeviceType::Desktop,
+        &trust,
+        &Capabilities::default(),
+    )
+    .await;
 
     let server = server.await.expect("joins");
 
@@ -221,25 +283,40 @@ async fn a_large_body_survives_the_round_trip() {
         let trust = trust.clone();
         async move {
             let (stream, _) = listener.accept().await.expect("accepts");
-            Link::accept(stream, &identity_b, "Beta", DeviceType::Phone, &trust).await
+            Link::accept(
+                stream,
+                &identity_b,
+                "Beta",
+                DeviceType::Phone,
+                &trust,
+                &Capabilities::default(),
+            )
+            .await
         }
     });
 
-    let (client, _) = Link::connect(address, &identity_a, "Alpha", DeviceType::Desktop, &trust)
-        .await
-        .expect("connects");
+    let (client, _) = Link::connect(
+        address,
+        &identity_a,
+        "Alpha",
+        DeviceType::Desktop,
+        &trust,
+        &Capabilities::default(),
+    )
+    .await
+    .expect("connects");
     let (server, _) = server.await.expect("joins").expect("handshakes");
 
-    let mut client = client;
-    let mut server = server;
+    let (mut client_send, _client_recv) = client.split();
+    let (_server_send, mut server_recv) = server.split();
 
     // A body close to the frame limit.
     let payload = "x".repeat(100 * 1024);
     let mut packet = cosync_core::protocol::Packet::data("cosync.share.begin");
     packet.body_mut().insert_str("text", &payload);
-    client.send(&packet).await.expect("sends");
+    client_send.send(&packet).await.expect("sends");
 
-    let received = server.recv().await.expect("receives");
+    let received = server_recv.recv().await.expect("receives");
     assert_eq!(
         received.body().get_str("text").map(str::len),
         Some(payload.len())

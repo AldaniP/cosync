@@ -4,11 +4,11 @@
 //! back to back. The reader keeps whatever it has read ahead in a buffer,
 //! which matters on a LAN where several frames often arrive in one segment.
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
 use crate::crypto::session::TAG_LEN;
-use crate::crypto::Session;
+use crate::crypto::{SessionReceiver, SessionSender};
 use crate::protocol::error::ProtocolError;
 use crate::protocol::frame::{Decode, Frame, PacketType, HEADER_LEN};
 use crate::transport::error::{Result, TransportError};
@@ -17,7 +17,10 @@ use crate::transport::error::{Result, TransportError};
 ///
 /// The handshake frames are read in the clear; once the session exists the
 /// caller switches to [`read_sealed`].
-pub async fn read_frame(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> Result<Frame> {
+pub async fn read_frame<R>(stream: &mut R, buffer: &mut Vec<u8>) -> Result<Frame>
+where
+    R: AsyncRead + Unpin,
+{
     loop {
         match Frame::decode(buffer) {
             Ok(Decode::Complete { frame, consumed }) => {
@@ -41,7 +44,10 @@ pub async fn read_frame(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> Result<
 }
 
 /// Writes a frame to the stream.
-pub async fn write_frame(stream: &mut TcpStream, frame: &Frame) -> Result<()> {
+pub async fn write_frame<W>(stream: &mut W, frame: &Frame) -> Result<()>
+where
+    W: AsyncWrite + Unpin,
+{
     stream.write_all(&frame.encode()).await?;
     stream.flush().await?;
     Ok(())
@@ -53,8 +59,8 @@ pub async fn write_frame(stream: &mut TcpStream, frame: &Frame) -> Result<()> {
 /// ciphertext is, but the header is authenticated as additional data: a
 /// changed type or length makes the decryption fail.
 pub async fn read_sealed(
-    stream: &mut TcpStream,
-    session: &mut Session,
+    stream: &mut OwnedReadHalf,
+    session: &mut SessionReceiver,
     buffer: &mut Vec<u8>,
 ) -> Result<(PacketType, Vec<u8>)> {
     let frame = read_frame(stream, buffer).await?;
@@ -66,8 +72,8 @@ pub async fn read_sealed(
 
 /// Writes one sealed frame.
 pub async fn write_sealed(
-    stream: &mut TcpStream,
-    session: &mut Session,
+    stream: &mut OwnedWriteHalf,
+    session: &mut SessionSender,
     ptype: PacketType,
     body: &[u8],
 ) -> Result<()> {

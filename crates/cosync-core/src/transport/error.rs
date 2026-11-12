@@ -30,4 +30,8 @@ pub enum TransportError {
         /// Identifier of the peer.
         device_id: String,
     },
+
+    /// The data directory or a stored file could not be used.
+    #[error("storage error: {0}")]
+    Store(#[from] crate::store::StoreError),
 }

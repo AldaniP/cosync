@@ -18,3 +18,13 @@ tokio = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+sha2 = { workspace = true }
+
+# The menu bar is drawn with AppKit directly. The obvious alternative,
+# `tray-icon` and `muda`, drag in a whole windowing toolkit and the Linux
+# and Windows bindings that come with it, which costs a few hundred megabytes
+# of build cache on a machine that does not have the space.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", features = ["std"] }
+objc2-app-kit = { version = "0.3", features = ["NSStatusBar", "NSMenu", "NSMenuItem", "NSImage", "NSPasteboard", "NSApplication", "NSStatusBarButton", "NSButton", "NSFont"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSTimer", "NSDate", "NSObject", "NSThread"] }

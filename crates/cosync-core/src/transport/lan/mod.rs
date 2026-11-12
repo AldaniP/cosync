@@ -6,4 +6,4 @@ pub mod discovery;
 pub mod link;
 
 pub use discovery::{Announcement, Discovery, DISCOVERY_PORT};
-pub use link::{Link, PeerInfo};
+pub use link::{Link, LinkReader, LinkWriter, PeerInfo};

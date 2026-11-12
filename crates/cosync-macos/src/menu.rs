@@ -1,0 +1,341 @@
+//! The menu bar item and its menu.
+//!
+//! The item lives in the system menu bar and opens a small menu with the
+//! devices that are currently reachable. AppKit is only safe to touch from
+//! the main thread, so the background thread that runs the node never builds
+//! a menu: it hands the state over, and a timer on the main thread rebuilds
+//! the menu when the state changed.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, Sel};
+use objc2::MainThreadOnly;
+use objc2::{define_class, msg_send};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSImage, NSMenu, NSMenuItem,
+    NSSquareStatusItemLength, NSStatusBar, NSStatusItem,
+};
+use objc2_foundation::{MainThreadMarker, NSString, NSTimer};
+
+use cosync_core::device::PeerDevice;
+
+/// What the user asked for by clicking a menu item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// Send the clipboard to a device.
+    CopyTo(String),
+    /// Leave the application.
+    Quit,
+}
+
+/// The tag of the menu item that quits.
+const QUIT_TAG: isize = -1;
+
+/// Set when the user asked the application to stop.
+static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// The state the menu shows.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct MenuState {
+    /// The devices that are reachable.
+    pub peers: Vec<PeerDevice>,
+    /// The device whose clipboard is shown in the menu title, if any.
+    pub status: String,
+}
+
+/// The shared state of the menu.
+#[derive(Debug, Default)]
+struct Shared {
+    state: Mutex<MenuState>,
+    /// The signature of the state the menu was last built from.
+    signature: Mutex<Option<String>>,
+    /// Whether the peer list changed since the last refresh.
+    dirty: AtomicBool,
+    /// Where the menu actions go.
+    actions: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Action>>>,
+}
+
+static SHARED: OnceLock<Shared> = OnceLock::new();
+
+// The menu that is currently installed.
+//
+// AppKit may only be used from the main thread, so the menu never leaves it.
+// A thread local keeps the compiler happy without pretending the menu can be
+// shared.
+thread_local! {
+    static MENU: std::cell::RefCell<Option<Retained<NSMenu>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn shared() -> &'static Shared {
+    SHARED.get_or_init(Shared::default)
+}
+
+/// Sets where the menu actions are delivered.
+pub fn set_action_sender(sender: tokio::sync::mpsc::UnboundedSender<Action>) {
+    if let Ok(mut actions) = shared().actions.lock() {
+        *actions = Some(sender);
+    }
+}
+
+/// Publishes the state the menu should show.
+///
+/// The menu is rebuilt on the main thread the next time the timer fires.
+pub fn publish(state: MenuState) {
+    if let Ok(mut current) = shared().state.lock() {
+        if *current != state {
+            *current = state;
+            shared().dirty.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// The state the menu shows.
+pub fn current() -> MenuState {
+    shared()
+        .state
+        .lock()
+        .map(|state| state.clone())
+        .unwrap_or_default()
+}
+
+// The Objective-C object that receives the menu actions.
+//
+// The menu is driven by AppKit, which calls back into Objective-C. The class
+// below is the bridge: it turns a click into an `Action` and pushes it into
+// the channel the node reads.
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "CoSyncMenuTarget"]
+    struct MenuTarget;
+
+    unsafe impl NSObjectProtocol for MenuTarget {}
+
+    impl MenuTarget {
+        /// A menu item was clicked.
+        #[unsafe(method(coSyncMenuAction:))]
+        fn co_sync_menu_action(&self, sender: &AnyObject) {
+            let tag: isize = unsafe { msg_send![sender, tag] };
+
+            let action = if tag == QUIT_TAG {
+                Action::Quit
+            } else {
+                let peers = current().peers;
+                match usize::try_from(tag)
+                    .ok()
+                    .and_then(|index| peers.get(index))
+                {
+                    Some(peer) => Action::CopyTo(peer.device_id.clone()),
+                    None => return,
+                }
+            };
+
+            if let Ok(actions) = shared().actions.lock() {
+                if let Some(sender) = actions.as_ref() {
+                    let _ = sender.send(action);
+                }
+            }
+        }
+
+        /// The timer asks the menu to catch up with the state.
+        #[unsafe(method(coSyncRefresh:))]
+        fn co_sync_refresh(&self, _sender: &AnyObject) {
+            if quit_requested() {
+                if let Some(mtm) = MainThreadMarker::new() {
+                    terminate(mtm);
+                }
+                return;
+            }
+
+            rebuild();
+        }
+    }
+);
+
+/// Creates the object that receives the menu actions.
+///
+/// AppKit keeps only a weak reference to a menu item's target, so the object
+/// has to be kept alive for as long as the menu exists.
+fn new_target(mtm: MainThreadMarker) -> Retained<MenuTarget> {
+    let allocated = MenuTarget::alloc(mtm);
+    let target: Retained<MenuTarget> = unsafe { msg_send![allocated, init] };
+    target
+}
+
+/// Builds the menu bar item and installs it.
+///
+/// # Panics
+///
+/// Panics when the app is not running on the main thread, which would be a
+/// programming error rather than something a user can cause.
+#[must_use]
+pub fn install(mtm: MainThreadMarker) -> Retained<NSStatusItem> {
+    let status_bar = NSStatusBar::systemStatusBar();
+    let item = status_bar.statusItemWithLength(NSSquareStatusItemLength);
+
+    if let Some(button) = item.button(mtm) {
+        if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            &NSString::from_str("link"),
+            None,
+        ) {
+            button.setImage(Some(&image));
+        }
+    }
+
+    let menu = NSMenu::new(mtm);
+    item.setMenu(Some(&menu));
+
+    MENU.with(|slot| {
+        if let Ok(mut slot) = slot.try_borrow_mut() {
+            *slot = Some(menu);
+        }
+    });
+
+    rebuild();
+
+    // The timer keeps the menu in step with the state the node publishes.
+    let target = new_target(mtm);
+    unsafe {
+        let timer = NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
+            0.5,
+            &target,
+            Sel::register(c"coSyncRefresh:"),
+            None,
+            true,
+        );
+        // The timer has to be kept alive; the run loop holds a reference.
+        std::mem::forget(timer);
+    }
+
+    item
+}
+
+/// Rebuilds the menu from the current state.
+///
+/// Must run on the main thread.
+fn rebuild() {
+    let mtm = match MainThreadMarker::new() {
+        Some(mtm) => mtm,
+        None => return,
+    };
+
+    let state = current();
+    let signature = signature_of(&state);
+
+    {
+        let Ok(mut last) = shared().signature.lock() else {
+            return;
+        };
+        if last.as_deref() == Some(signature.as_str())
+            && !shared().dirty.swap(false, Ordering::Relaxed)
+        {
+            return;
+        }
+        *last = Some(signature);
+    }
+
+    let Some(menu) = MENU.with(|slot| slot.try_borrow().ok().and_then(|s| s.clone())) else {
+        return;
+    };
+
+    menu.removeAllItems();
+
+    let title = if state.status.is_empty() {
+        "CoSync".to_owned()
+    } else {
+        format!("CoSync - {}", state.status)
+    };
+    menu.addItem(&disabled_item(mtm, &title));
+
+    menu.addItem(&NSMenuItem::separatorItem(mtm));
+
+    if state.peers.is_empty() {
+        menu.addItem(&disabled_item(mtm, "No devices found"));
+    } else {
+        menu.addItem(&disabled_item(mtm, "Copy the clipboard to:"));
+        for (index, peer) in state.peers.iter().enumerate() {
+            let item = action_item(mtm, &peer.name, index as isize);
+            menu.addItem(&item);
+        }
+    }
+
+    menu.addItem(&NSMenuItem::separatorItem(mtm));
+    menu.addItem(&action_item(mtm, "Quit CoSync", QUIT_TAG));
+}
+
+/// A summary of the state, used to notice a change.
+fn signature_of(state: &MenuState) -> String {
+    let mut signature = state.status.clone();
+    for peer in &state.peers {
+        signature.push('\n');
+        signature.push_str(&peer.device_id);
+        signature.push('|');
+        signature.push_str(&peer.name);
+    }
+    signature
+}
+
+/// A menu item that cannot be clicked.
+fn disabled_item(mtm: MainThreadMarker, title: &str) -> Retained<NSMenuItem> {
+    let item = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            NSMenuItem::alloc(mtm),
+            &NSString::from_str(title),
+            None,
+            &NSString::from_str(""),
+        )
+    };
+    item.setEnabled(false);
+    item
+}
+
+/// A menu item that sends an action.
+fn action_item(mtm: MainThreadMarker, title: &str, tag: isize) -> Retained<NSMenuItem> {
+    let item = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            NSMenuItem::alloc(mtm),
+            &NSString::from_str(title),
+            Some(Sel::register(c"coSyncMenuAction:")),
+            &NSString::from_str(""),
+        )
+    };
+    item.setTag(tag);
+
+    let target = new_target(mtm);
+    unsafe {
+        item.setTarget(Some(&*target));
+    }
+
+    item
+}
+
+/// Makes the application a menu bar accessory: no Dock icon, no window.
+pub fn set_accessory_policy(mtm: MainThreadMarker) {
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+}
+
+/// Asks the application to stop.
+///
+/// The request comes from the node thread, but AppKit may only be used from
+/// the main thread, so the request is remembered and the timer that already
+/// refreshes the menu carries it out.
+pub fn request_quit() {
+    QUIT_REQUESTED.store(true, Ordering::Relaxed);
+}
+
+/// Whether the application was asked to stop.
+fn quit_requested() -> bool {
+    QUIT_REQUESTED.swap(false, Ordering::Relaxed)
+}
+
+/// Stops the application.
+fn terminate(mtm: MainThreadMarker) {
+    let app = NSApplication::sharedApplication(mtm);
+    unsafe {
+        let _: () = msg_send![&*app, terminate: &*NSString::from_str("")];
+    }
+}

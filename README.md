@@ -27,8 +27,8 @@ macOS (menu bar)  <---- E2E encrypted session ---->  Android (Kotlin shell)
 |---|---|---|
 | M0 | Workspace, wire format, protocol specification | done |
 | M1 | Core: crypto handshake, trust store, LAN discovery, CLI | done |
-| M2 | Clipboard plugin + macOS menu bar app | next |
-| M3 | Share plugin (chunked stream + SHA-256) | |
+| M2 | Clipboard plugin + macOS menu bar app | done |
+| M3 | Share plugin (chunked stream + SHA-256) | next |
 | M4 | WAN transport (MQTT relay, LAN to WAN failover) | |
 | M5 | Android shell (JNI, tile, share sheet) | |
 | M6 | Notification plugin (mirror + reply) | |
@@ -67,11 +67,32 @@ cache stays below 400 MB.
 ## Layout
 
 ```
-crates/cosync-core/     protocol, crypto, transport, device, plugin, store
+crates/cosync-core/     protocol, crypto, transport, device, plugin, node
 crates/cosync-daemon/   headless CLI (`cosync`)
 crates/cosync-macos/    native macOS menu bar app
 proto/SPEC.md           normative wire protocol specification
 ```
+
+## A note on the macOS menu bar
+
+`AGENTS.md` suggests `tray-icon` and `muda` for the menu bar. The app uses
+AppKit directly instead (`NSStatusBar` and `NSMenu` through `objc2`).
+
+`tray-icon` pulls in `muda`, which pulls in a whole windowing toolkit, and
+with it the Linux and Windows bindings. That cost about 250 megabytes of build
+cache on a machine that has very little free space, for an application that
+draws one small icon. Drawing the item directly keeps the binary at 740
+kilobytes and the dependency set at three crates.
+
+## Trying it out
+
+```sh
+make demo
+```
+
+starts two nodes on one machine, has them find each other, pair, and pass a
+clipboard value across in both directions. The clipboard is a file, so the
+two instances have separate clipboards.
 
 ## Licence
 
