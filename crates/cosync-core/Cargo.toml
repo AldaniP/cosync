@@ -8,6 +8,9 @@ repository.workspace = true
 authors.workspace = true
 description = "Core library for CoSync: protocol, crypto, transports and plugins"
 
+[lib]
+crate-type = ["lib", "cdylib"]
+
 [dependencies]
 tokio = { workspace = true }
 ciborium = { workspace = true }

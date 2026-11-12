@@ -38,12 +38,14 @@ async fn run() -> Result<()> {
         Command::Id => cmd_id()?,
         Command::Paths => cmd_paths()?,
         Command::Trust { args } => cmd_trust(&args)?,
+        Command::Send { target, path } => cmd_send(&target, &path).await?,
         Command::Frame { args } => cmd_frame(&args)?,
         Command::Run {
             name,
             port,
             accept_first,
             clipboard,
+            download_dir,
             use_lan,
         } => {
             let name = name.unwrap_or_else(host_name);
@@ -53,6 +55,7 @@ async fn run() -> Result<()> {
                 port,
                 accept_first,
                 clipboard: clipboard.map(std::path::PathBuf::from),
+                download_dir: download_dir.map(std::path::PathBuf::from),
                 use_lan,
             })
             .await?;
@@ -293,4 +296,45 @@ fn hex_decode(hex: &str) -> Result<Vec<u8>> {
         out.push(u8::from_str_radix(text, 16).context("invalid hex characters")?);
     }
     Ok(out)
+}
+
+async fn cmd_send(target: &str, path: &str) -> Result<()> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let sock_path = cosync_core::store::identity_path()?
+        .parent()
+        .unwrap()
+        .join("cosync.sock");
+    if !sock_path.exists() {
+        bail!("cosync daemon is not running. Please start it with 'cosync run' first.");
+    }
+
+    let file_path = std::path::Path::new(path);
+    if !file_path.exists() {
+        bail!("file not found: {path}");
+    }
+    let abs_path = std::fs::canonicalize(file_path)?;
+
+    let mut stream = tokio::net::UnixStream::connect(&sock_path)
+        .await
+        .context("could not connect to running cosync daemon")?;
+
+    let cmd = format!("SEND {} {}\n", target, abs_path.display());
+    stream.write_all(cmd.as_bytes()).await?;
+
+    let mut reader = BufReader::new(stream);
+    let mut response = String::new();
+    reader.read_line(&mut response).await?;
+
+    let response = response.trim();
+    if let Some(id) = response.strip_prefix("OK ") {
+        println!(
+            "File {} delivered and verified successfully! (transfer ID: {id})",
+            abs_path.display()
+        );
+        Ok(())
+    } else if let Some(err) = response.strip_prefix("ERROR ") {
+        bail!("{err}")
+    } else {
+        bail!("unexpected response from daemon: {response}")
+    }
 }

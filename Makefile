@@ -11,17 +11,23 @@ CARGO_FLAGS ?= --workspace
 TARGET_DIR ?= target
 
 .DEFAULT_GOAL := help
-.PHONY: help fmt fmt-check lint test check build release clean run sizes demo wan-demo
+.PHONY: help fmt fmt-check lint test check build release clean run sizes demo wan-demo share-demo fetch
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
 		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
+
+fetch: ## Fetch dependencies for host only (saves disk from other OS crates)
+	$(CARGO) fetch --target x86_64-apple-darwin
 
 demo: ## Run two nodes and show them discovering and pairing
 	sh scripts/lan-demo.sh
 
 wan-demo: ## Run two nodes with the local network off, over the relay
 	sh scripts/wan-demo.sh
+
+share-demo: ## Run two nodes and transfer files with SHA-256 validation
+	sh scripts/share-demo.sh
 
 fmt: ## Format the workspace
 	$(CARGO) fmt --all

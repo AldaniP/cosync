@@ -8,23 +8,33 @@
 //! AppKit event loop and a background thread runs the node. They talk through
 //! two channels: one for the menu actions, one for the state the menu shows.
 
-#![cfg(target_os = "macos")]
-
+#[cfg(target_os = "macos")]
 mod clipboard;
+#[cfg(target_os = "macos")]
 mod menu;
 
+#[cfg(target_os = "macos")]
 use std::sync::Arc;
 
+#[cfg(target_os = "macos")]
 use anyhow::Result;
+#[cfg(target_os = "macos")]
 use cosync_core::device::DeviceType;
+#[cfg(target_os = "macos")]
 use cosync_core::node::{Node, NodeConfig, NodeEvent};
+#[cfg(target_os = "macos")]
 use cosync_core::plugin::clipboard::{ClipboardAccess, ClipboardPlugin, CLIPBOARD_SET};
+#[cfg(target_os = "macos")]
 use cosync_core::protocol::Packet;
+#[cfg(target_os = "macos")]
 use objc2_foundation::MainThreadMarker;
 
+#[cfg(target_os = "macos")]
 use clipboard::MacClipboard;
+#[cfg(target_os = "macos")]
 use menu::{Action, MenuState};
 
+#[cfg(target_os = "macos")]
 fn main() -> Result<()> {
     let mtm = MainThreadMarker::new().expect("the app runs on the main thread");
 
@@ -58,6 +68,7 @@ fn main() -> Result<()> {
 }
 
 /// Runs the node and keeps the menu up to date.
+#[cfg(target_os = "macos")]
 async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) -> Result<()> {
     let name = host_name();
 
@@ -73,6 +84,11 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
     });
     builder = builder.plugin(Box::new(ClipboardPlugin::new(plugin_clipboard)));
 
+    let download_dir = cosync_core::plugin::share::default_download_dir();
+    let share = cosync_core::plugin::share::SharePlugin::new(&download_dir);
+    builder = builder.plugin(Box::new(share.clone()));
+    let mut share_rx = share.subscribe();
+
     let mut node = builder.start().await?;
     let mut events = node.take_events().expect("the node hands out its events");
 
@@ -80,6 +96,44 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
 
     loop {
         tokio::select! {
+            Ok(share_event) = share_rx.recv() => {
+                match share_event {
+                    cosync_core::plugin::share::ShareEvent::Received {
+                        kind,
+                        name,
+                        path,
+                        content,
+                        ..
+                    } => {
+                        tracing::info!("received {kind}: {name}");
+                        if let Some(path) = path {
+                            let path_str = path.display().to_string();
+                            show_notification(
+                                &format!("CoSync: Received {name}"),
+                                &format!("Saved to {path_str}"),
+                            );
+                        } else if let Some(text) = content {
+                            let _ = clipboard.write(&text);
+                            show_notification(
+                                &format!("CoSync: Received {kind}"),
+                                "Copied to clipboard",
+                            );
+                        }
+                    }
+                    cosync_core::plugin::share::ShareEvent::Completed { id } => {
+                        tracing::info!("share transfer {id} completed successfully");
+                        show_notification(
+                            "CoSync: Transfer Complete",
+                            &format!("Transfer {id} completed successfully"),
+                        );
+                    }
+                    cosync_core::plugin::share::ShareEvent::Failed { id, error } => {
+                        tracing::warn!("share transfer {id} failed: {error}");
+                        show_notification("CoSync: Transfer Failed", &format!("Transfer {id}: {error}"));
+                    }
+                    _ => {}
+                }
+            }
             Some(event) = events.recv() => {
                 match event {
                     NodeEvent::PeerConnected(peer) => {
@@ -128,7 +182,22 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                             }
                         }
                     }
+                    Action::SendFileTo(device_id) => {
+                        let share = share.clone();
+                        let plugin_sender = node.plugin_sender();
+                        tokio::task::spawn_blocking(move || {
+                            if let Some(path) = pick_file() {
+                                tokio::spawn(async move {
+                                    tracing::info!("sending {} to {device_id}...", path.display());
+                                    if let Err(e) = share.send_file(&plugin_sender, &device_id, &path).await {
+                                        tracing::warn!("could not send {}: {e}", path.display());
+                                    }
+                                });
+                            }
+                        });
+                    }
                     Action::Quit => {
+                        cancel_picker();
                         menu::request_quit();
                         return Ok(());
                     }
@@ -139,9 +208,78 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
 }
 
 /// The name of this machine.
+#[cfg(target_os = "macos")]
 fn host_name() -> String {
     std::env::var("HOSTNAME")
         .ok()
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "Mac".to_owned())
+}
+
+/// Displays a system notification using osascript with argv parameter passing to prevent injection.
+#[cfg(target_os = "macos")]
+fn show_notification(title: &str, message: &str) {
+    if let Ok(mut child) = std::process::Command::new("osascript")
+        .arg("-e")
+        .arg("on run argv")
+        .arg("-e")
+        .arg("display notification (item 2 of argv) with title (item 1 of argv)")
+        .arg("-e")
+        .arg("end run")
+        .arg("--")
+        .arg(title)
+        .arg(message)
+        .spawn()
+    {
+        tokio::task::spawn_blocking(move || {
+            let _ = child.wait();
+        });
+    }
+}
+
+#[cfg(target_os = "macos")]
+static PICKER_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(target_os = "macos")]
+fn cancel_picker() {
+    let pid = PICKER_PID.swap(0, std::sync::atomic::Ordering::SeqCst);
+    if pid != 0 {
+        unsafe {
+            libc::kill(pid as i32, libc::SIGTERM);
+        }
+    }
+}
+
+/// Prompts the user to pick a file using the macOS native open panel.
+#[cfg(target_os = "macos")]
+fn pick_file() -> Option<std::path::PathBuf> {
+    let child = std::process::Command::new("osascript")
+        .arg("-e")
+        .arg("POSIX path of (choose file with prompt \"CoSync: Select file to send\")")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    PICKER_PID.store(child.id(), std::sync::atomic::Ordering::SeqCst);
+    let output = child.wait_with_output().ok();
+    PICKER_PID.store(0, std::sync::atomic::Ordering::SeqCst);
+
+    if let Some(output) = output {
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            // Strip only the trailing line terminator, preserving leading and trailing filename spaces.
+            let path = stdout
+                .strip_suffix("\r\n")
+                .or_else(|| stdout.strip_suffix('\n'))
+                .unwrap_or(&stdout);
+            if !path.is_empty() {
+                return Some(std::path::PathBuf::from(path));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    eprintln!("cosync-macos is only supported on macOS");
 }

@@ -14,6 +14,7 @@ use anyhow::Result;
 use cosync_core::device::DeviceType;
 use cosync_core::node::{Node, NodeConfig, NodeEvent};
 use cosync_core::plugin::clipboard::{ClipboardPlugin, FileClipboard};
+use cosync_core::plugin::share::{default_download_dir, ShareEvent, SharePlugin};
 use cosync_core::store::{identity_path, load_or_create, trust_store_path};
 
 /// Options for the node.
@@ -37,6 +38,8 @@ pub struct Options {
     /// clipboard. A file gives it one, and lets two instances on the same
     /// machine have separate clipboards.
     pub clipboard: Option<PathBuf>,
+    /// Download directory for received files.
+    pub download_dir: Option<PathBuf>,
 }
 
 /// Starts the node and runs it until the process is stopped.
@@ -58,59 +61,192 @@ pub async fn run(options: Options) -> Result<()> {
         ))));
     }
 
+    let download_dir = options
+        .download_dir
+        .clone()
+        .unwrap_or_else(default_download_dir);
+    let share = SharePlugin::new(&download_dir);
+    builder = builder.plugin(Box::new(share.clone()));
+    let mut share_rx = share.subscribe();
+
     let mut node = builder.start().await?;
     let mut events = node
         .take_events()
         .expect("the node always hands out its events");
 
+    // Bind Unix domain socket for IPC (`cosync send`) with atomic lockfile guard
+    let run_dir = identity_path()?.parent().unwrap().to_path_buf();
+    let lock_path = run_dir.join("cosync.lock");
+    let sock_path = run_dir.join("cosync.sock");
+
+    let lock_file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        let ret = unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if ret != 0 {
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(libc::EWOULDBLOCK)
+                || err.raw_os_error() == Some(libc::EAGAIN)
+            {
+                anyhow::bail!(
+                    "another cosync daemon is already running (locked {})",
+                    lock_path.display()
+                );
+            }
+            return Err(err.into());
+        }
+    }
+
+    let _ = std::fs::remove_file(&sock_path);
+    let listener = tokio::net::UnixListener::bind(&sock_path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600))?;
+    }
+
+    struct DaemonCleanup(PathBuf, PathBuf, #[allow(dead_code)] std::fs::File);
+    impl Drop for DaemonCleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_file(&self.1);
+        }
+    }
+    let _cleanup = DaemonCleanup(sock_path.clone(), lock_path.clone(), lock_file);
+
     println!("cosync node {}", identity.device_id());
-    println!("  name     {}", options.name);
-    println!("  identity {}", identity_path()?.display());
-    println!("  trust    {}", trust_path.display());
+    println!("  name      {}", options.name);
+    println!("  identity  {}", identity_path()?.display());
+    println!("  trust     {}", trust_path.display());
+    println!("  downloads {}", download_dir.display());
     if let Some(path) = &options.clipboard {
         println!("  clipboard {}", path.display());
     }
     println!();
 
-    while let Some(event) = events.recv().await {
-        match event {
-            NodeEvent::Notice(notice) => println!("{notice}"),
-            NodeEvent::PeerConnected(peer) => {
-                println!("connected: {} ({})", peer.name, peer.device_type);
-            }
-            NodeEvent::PeerDisconnected { device_id } => {
-                println!("disconnected: {device_id}");
-            }
-            NodeEvent::PairingNeeded { device_id, code } => {
-                if options.accept_first {
-                    println!("pairing with {device_id}, code {code} (auto accepted)");
-                    let _ = node.confirm_pairing(&device_id);
-                } else {
-                    println!("a device wants to pair: {device_id}");
-                    println!("the code on both screens must match: {code}");
-                    print!("type `yes` to accept: ");
-                    use std::io::Write;
-                    std::io::stdout().flush().ok();
+    let plugin_sender = node.plugin_sender();
+    let (pairing_tx, mut pairing_rx) = tokio::sync::mpsc::channel::<(String, bool)>(4);
 
-                    if read_line().await?.eq_ignore_ascii_case("yes") {
-                        let _ = node.confirm_pairing(&device_id);
-                    } else {
-                        let _ = node.reject_pairing(&device_id);
+    loop {
+        tokio::select! {
+            res = listener.accept() => {
+                match res {
+                    Ok((mut stream, _)) => {
+                        let sender = plugin_sender.clone();
+                        let share_clone = share.clone();
+                        tokio::spawn(async move {
+                            use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+                            let (read_half, mut write_half) = stream.split();
+                            let mut lines = BufReader::new(read_half).lines();
+                            if let Ok(Some(line)) = lines.next_line().await {
+                                let line = line
+                                    .strip_suffix("\r\n")
+                                    .or_else(|| line.strip_suffix('\n'))
+                                    .unwrap_or(&line);
+                                let parts: Vec<&str> = line.splitn(3, ' ').collect();
+                                if parts.len() == 3 && parts[0] == "SEND" {
+                                    let target = parts[1];
+                                    let file_path = PathBuf::from(parts[2]);
+                                    match share_clone.send_file(&sender, target, &file_path).await {
+                                        Ok(id) => {
+                                            let _ = write_half.write_all(format!("OK {id}\n").as_bytes()).await;
+                                        }
+                                        Err(e) => {
+                                            let _ = write_half.write_all(format!("ERROR {e}\n").as_bytes()).await;
+                                        }
+                                    }
+                                } else {
+                                    let _ = write_half.write_all(b"ERROR invalid command\n").await;
+                                }
+                            }
+                        });
+                    }
+                    Err(e) => {
+                        tracing::warn!("failed to accept IPC connection: {e}");
                     }
                 }
             }
-            NodeEvent::Paired { device_id } => {
-                println!("paired with {device_id}");
+
+            Ok(share_event) = share_rx.recv() => {
+                match share_event {
+                    ShareEvent::Received { kind, name, path, content, size, .. } => {
+                        if let Some(path) = path {
+                            println!("received {kind}: {name} -> {} ({size} bytes)", path.display());
+                        } else if let Some(content) = content {
+                            println!("received {kind}: {name} ({} bytes)", content.len());
+                        }
+                    }
+                    ShareEvent::Completed { id } => {
+                        println!("share transfer {id} completed successfully");
+                    }
+                    ShareEvent::Failed { id, error } => {
+                        eprintln!("share transfer {id} failed: {error}");
+                    }
+                    _ => {}
+                }
             }
-            NodeEvent::UnhandledPacket {
-                device_id,
-                packet_type,
-            } => {
-                println!("{device_id} sent {packet_type}, which nothing handles");
+
+            Some((device_id, accept)) = pairing_rx.recv() => {
+                if accept {
+                    let _ = node.confirm_pairing(&device_id);
+                } else {
+                    let _ = node.reject_pairing(&device_id);
+                }
             }
+
+            Some(event) = events.recv() => {
+                match event {
+                    NodeEvent::Notice(notice) => println!("{notice}"),
+                    NodeEvent::PeerConnected(peer) => {
+                        println!("connected: {} ({})", peer.name, peer.device_type);
+                    }
+                    NodeEvent::PeerDisconnected { device_id } => {
+                        println!("disconnected: {device_id}");
+                    }
+                    NodeEvent::PairingNeeded { device_id, code } => {
+                        if options.accept_first {
+                            println!("pairing with {device_id}, code {code} (auto accepted)");
+                            let _ = node.confirm_pairing(&device_id);
+                        } else {
+                            let tx = pairing_tx.clone();
+                            tokio::spawn(async move {
+                                println!("a device wants to pair: {device_id}");
+                                println!("the code on both screens must match: {code}");
+                                print!("type `yes` to accept: ");
+                                use std::io::Write;
+                                std::io::stdout().flush().ok();
+
+                                if let Ok(line) = read_line().await {
+                                    let accept = line.trim().eq_ignore_ascii_case("yes");
+                                    let _ = tx.send((device_id, accept)).await;
+                                }
+                            });
+                        }
+                    }
+                    NodeEvent::Paired { device_id } => {
+                        println!("paired with {device_id}");
+                    }
+                    NodeEvent::UnhandledPacket {
+                        device_id,
+                        packet_type,
+                    } => {
+                        println!("{device_id} sent {packet_type}, which nothing handles");
+                    }
+                }
+            }
+
+            else => break,
         }
     }
 
+    let _ = std::fs::remove_file(&sock_path);
     Ok(())
 }
 

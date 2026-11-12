@@ -68,24 +68,41 @@ jobs:
         run: ls -lh target/release/cosync target/release/cosync-macos
 
   # The Android shell needs the NDK and the Android SDK, which is several
-  # gigabytes. Keeping that in CI leaves the development machine free.
+  # gigabytes. Offloading Android build to CI keeps the local development machine free.
   android:
-    name: android arm64-v8a
+    name: android arm64-v8a (JNI cdylib & APK)
     runs-on: ubuntu-latest
-    # Enabled from M5 onwards, when android/ exists.
-    if: false
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cosync-android
       - uses: nttld/setup-ndk@v1
         with:
           ndk-version: r27c
-      - uses: android-actions/setup-android@v3
-      - run: cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release -p cosync-core
-      - run: ./gradlew assembleRelease
-      - uses: actions/upload-artifact@v4
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Build libcosync_core.so (arm64-v8a)
+        run: |
+          mkdir -p android/app/src/main/jniLibs
+          cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release -p cosync-core
+      - name: Setup Android SDK
+        if: hashFiles('android/gradlew') != ''
+        uses: android-actions/setup-android@v3
+      - name: Build Android APK (when Gradle wrapper exists)
+        if: hashFiles('android/gradlew') != ''
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
         with:
-          name: cosync-android
-          path: android/app/build/outputs/apk/release/*.apk
+          name: cosync-android-arm64
+          path: |
+            android/app/src/main/jniLibs/arm64-v8a/libcosync_core.so
+            android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: warn

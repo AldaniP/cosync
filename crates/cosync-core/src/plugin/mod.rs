@@ -10,6 +10,7 @@
 //! that is not usable is never even offered to the user.
 
 pub mod clipboard;
+pub mod share;
 
 use std::sync::Arc;
 
@@ -233,12 +234,19 @@ impl PluginRegistry {
         context: &PluginContext,
         packet: &Packet,
     ) -> crate::transport::error::Result<bool> {
-        let Some(packet_type) = packet.plugin_type() else {
-            return Ok(false);
-        };
+        let packet_type = packet.plugin_type();
 
         for plugin in &self.plugins {
-            if plugin.capabilities_in().contains(&packet_type) {
+            let handled = if let Some(ptype) = packet_type {
+                plugin.capabilities_in().contains(&ptype)
+            } else {
+                (packet.ptype() == crate::protocol::PacketType::Stream
+                    && plugin.capabilities_in().contains(&share::SHARE_STREAM))
+                    || (packet.ptype() == crate::protocol::PacketType::Ack
+                        && plugin.capabilities_in().contains(&share::SHARE_ACK))
+            };
+
+            if handled {
                 plugin.on_packet(context, packet)?;
                 return Ok(true);
             }

@@ -31,11 +31,30 @@ Baca dokumen ini dan `PLAN.md` sebelum menulis kode, menambah dependensi, atau m
 
 ## 2. Batasan Kritis Lingkungan (Critical Constraints)
 
-> ⚠️ **PERHATIAN UTAMA — BATASAN DISK (Sisa Ruang ~5.1 GiB):**
-> Mesin pengembangan ini adalah macOS 13.7.8 (`x86_64`) dengan sisa ruang disk yang sangat ketat (~5.1 GiB). Setiap AI agent **WAJIB** mematuhi aturan penghematan disk berikut:
+> ⚠️ **PERHATIAN UTAMA — BATASAN DISK (Sisa Ruang Bebas Sangat Ketat ~1.9 – 2.8 GiB):**
+> Mesin pengembangan ini adalah macOS 13.7.8 (`x86_64`) dengan sisa ruang disk yang sangat ketat (hanya tersisa ~1.9 – 2.8 GiB dari total 113 GiB). Setiap AI agent **WAJIB** mematuhi aturan anggaran disk berikut agar tidak memicu kehabisan ruang disk (*disk full*):
 
-1. **Konfigurasi `Cargo.toml` Wajib Hemat Disk:**
-   Pastikan root `Cargo.toml` selalu menyertakan profil berikut agar direktori `target/` tidak membengkak:
+### 2.1 Anggaran Ruang Disk (Disk Budget)
+- **`target/` (Debug Build):** **≤ 400 MB** (wajib non-incremental).
+- **`~/.cargo/registry/`:** **≤ 400 MB** (hanya dependensi host `x86_64-apple-darwin`).
+- **`~/.rustup/`:** **≤ 550 MB** (profil minimal + stable host toolchain saja).
+- **Milestone M5 (Android Build):** **0 MB lokal** — Build Android (NDK arm64-v8a, SDK, Gradle) dialihkan sepenuhnya ke **GitHub Actions CI** (`.github/workflows/ci.yml`). **DILARANG KERAS** mengunduh Android NDK (~1.3 GB) dan Android SDK (~800 MB) ke mesin lokal ini karena akan langsung menghabiskan sisa disk!
+
+### 2.2 Aturan Konfigurasi Wajib
+1. **File `.cargo/config.toml` Wajib Ada:**
+   Mematikan incremental compilation secara global demi menghemat ~336+ MB ruang disk:
+   ```toml
+   [build]
+   incremental = false
+
+   [env]
+   CARGO_INCREMENTAL = "0"
+
+   [alias]
+   fetch-host = "fetch --target x86_64-apple-darwin"
+   ```
+2. **Konfigurasi `Cargo.toml` Wajib Hemat Disk:**
+   Profil root `Cargo.toml` harus selalu mempertahankan optimasi ukuran tanpa debuginfo:
    ```toml
    [profile.dev]
    debug = 0
@@ -52,11 +71,14 @@ Baca dokumen ini dan `PLAN.md` sebelum menulis kode, menambah dependensi, atau m
    panic = "abort"
    strip = true
    ```
-2. **Minimal Dependency Footprint:**
-   - **JANGAN** mengaktifkan `tokio = { features = ["full"] }`. Hanya aktifkan fitur yang benar-benar dipakai: `["rt", "rt-multi-thread", "net", "time", "sync", "macros", "fs", "io-util"]`.
-   - **JANGAN** menambahkan crate raksasa seperti `tauri`, `webrtc`, `openssl` (gunakan `rustls`), atau tool binary eksternal yang besar jika `cargo test` dan `cargo clippy` sudah cukup.
-   - Gunakan `rustup` dengan `--profile minimal`. Hanya pasang target `x86_64-apple-darwin` (dan `aarch64-linux-android` saat memasuki Milestone M5).
-3. **Jangan Buat Banyak Target Directory:**
+3. **Pencegahan Pengunduhan Crate Multi-Platform (`cargo fetch`):**
+   - Jalankan `cargo fetch --target x86_64-apple-darwin` (atau `cargo fetch-host` / `make fetch`).
+   - Jangan menjalankan `cargo fetch` tanpa target filter, karena Cargo akan mengunduh ratusan megabyte crate Windows (`windows-sys`, dll.) dan crate `aws-lc-sys` ke `~/.cargo/registry/src/`.
+4. **Minimal Dependency & Feature Footprint:**
+   - **JANGAN** mengaktifkan `tokio = { features = ["full"] }`. Hanya aktifkan: `["rt", "rt-multi-thread", "net", "time", "sync", "macros", "fs", "io-util"]`.
+   - Di `cosync-macos`, gunakan fitur minimal `objc2-app-kit` (tanpa `NSFont`) dan `objc2-foundation` (hanya `NSString`, `NSTimer`).
+   - `cosync-core` dikonfigurasi `crate-type = ["lib", "cdylib"]` agar bisa dikompilasi menjadi `libcosync_core.so` oleh CI untuk Android.
+5. **Jangan Buat Banyak Target Directory:**
    - Gunakan satu `target/` di root workspace. Jangan membuat sub-workspace terpisah yang menduplikasi build cache.
 
 ---

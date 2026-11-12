@@ -35,7 +35,7 @@ use crate::transport::lan::discovery::{broadcast_addresses, Announcement, Discov
 use crate::transport::lan::{Link, LinkReader, LinkWriter};
 use crate::transport::wan::broker::Broker;
 use crate::transport::wan::session::WanSession;
-use crate::transport::wan::WanTransport;
+use crate::transport::wan::{WanPublisher, WanTransport};
 use crate::transport::{Capabilities, Scope};
 
 /// How often the node announces itself.
@@ -587,10 +587,12 @@ async fn run(
     // kept warm even while the local network is working, so the switch to the
     // relay does not have to wait for a connection to be set up.
     let mut wan_sessions: HashMap<String, WanHandle> = HashMap::new();
+    let mut wan_publisher: Option<WanPublisher> = None;
 
     match WanTransport::connect(&WAN_BROKERS, &identity.device_id()) {
         Ok(mut transport) => {
             let publisher = transport.publisher();
+            wan_publisher = Some(publisher.clone());
 
             // Every peer we have paired with gets a relay session. They are
             // kept warm even while the local network works, so the switch to
@@ -666,6 +668,10 @@ async fn run(
                             &mut known,
                             &peers,
                             &events_tx,
+                            &mut wan_sessions,
+                            wan_publisher.as_ref(),
+                            &identity,
+                            &registry,
                         );
                     }
                     NodeCommand::RejectPairing { device_id } => {
@@ -697,6 +703,10 @@ async fn run(
                             &mut known,
                             &peers,
                             &events_tx,
+                            &mut wan_sessions,
+                            wan_publisher.as_ref(),
+                            &identity,
+                            &registry,
                         );
                     }
                 }
@@ -736,6 +746,10 @@ async fn run(
                             &peers,
                             &events_tx,
                             &internal_tx,
+                            &mut wan_sessions,
+                            wan_publisher.as_ref(),
+                            &identity,
+                            &registry,
                         );
                     }
                     Internal::Discovered(addr, announcement) => {
@@ -767,6 +781,10 @@ async fn run(
                                 &peers,
                                 &events_tx,
                                 &internal_tx,
+                                &mut wan_sessions,
+                                wan_publisher.as_ref(),
+                                &identity,
+                                &registry,
                             );
                         } else {
                             // We wait for the peer to connect to us, but
@@ -946,6 +964,10 @@ async fn run(
                         &peers,
                         &events_tx,
                         &internal_tx,
+                        &mut wan_sessions,
+                        wan_publisher.as_ref(),
+                        &identity,
+                        &registry,
                     );
                 }
 
@@ -994,6 +1016,47 @@ fn spawn_reader(mut reader: LinkReader, internal_tx: &mpsc::UnboundedSender<Inte
     });
 }
 
+/// Registers a WAN relay session for a newly paired peer.
+fn register_wan_session(
+    wan_sessions: &mut HashMap<String, WanHandle>,
+    wan_publisher: Option<&WanPublisher>,
+    identity: &DeviceIdentity,
+    peer: &PeerDevice,
+    registry: &PluginRegistry,
+) {
+    let Some(publisher) = wan_publisher else {
+        return;
+    };
+    if wan_sessions.contains_key(&peer.device_id) {
+        return;
+    }
+    let Ok(pair) = identity.pair_secret(&peer.agreement_public) else {
+        return;
+    };
+    let Ok(session) = WanSession::new(
+        pair,
+        &identity.device_id(),
+        &peer.device_id,
+        &peer.name,
+        registry.capabilities_in(),
+        registry.capabilities_out(),
+    ) else {
+        return;
+    };
+
+    if publisher.subscribe(&session.subscribe_topic()).is_err() {
+        tracing::warn!("failed to subscribe to WAN topic for {}", peer.device_id);
+        return;
+    }
+    wan_sessions.insert(
+        peer.device_id.clone(),
+        WanHandle {
+            publisher: publisher.clone(),
+            session,
+        },
+    );
+}
+
 /// Pins a peer the user just confirmed and makes it usable.
 #[allow(clippy::too_many_arguments)]
 fn confirm_pairing(
@@ -1005,6 +1068,10 @@ fn confirm_pairing(
     known: &mut Vec<PeerDevice>,
     peers: &Arc<Mutex<Vec<PeerDevice>>>,
     events_tx: &mpsc::UnboundedSender<NodeEvent>,
+    wan_sessions: &mut HashMap<String, WanHandle>,
+    wan_publisher: Option<&WanPublisher>,
+    identity: &DeviceIdentity,
+    registry: &PluginRegistry,
 ) {
     let Some(entry) = pending.remove(device_id) else {
         return;
@@ -1017,6 +1084,8 @@ fn confirm_pairing(
         )));
         return;
     }
+
+    register_wan_session(wan_sessions, wan_publisher, identity, &peer, registry);
 
     known.push(peer.clone());
     links.entry(device_id.to_owned()).or_default().lan = Some(entry.writer);
@@ -1045,6 +1114,10 @@ fn settle(
     peers: &Arc<Mutex<Vec<PeerDevice>>>,
     events_tx: &mpsc::UnboundedSender<NodeEvent>,
     internal_tx: &mpsc::UnboundedSender<Internal>,
+    wan_sessions: &mut HashMap<String, WanHandle>,
+    wan_publisher: Option<&WanPublisher>,
+    identity: &DeviceIdentity,
+    registry: &PluginRegistry,
 ) {
     let (writer, reader, peer, code) = match outcome {
         ConnectOutcome::Ready(writer, reader, peer) => (writer, reader, peer, None),
@@ -1061,6 +1134,7 @@ fn settle(
                 tracing::debug!("could not pin {}: {error}", peer.device_id);
                 return;
             }
+            register_wan_session(wan_sessions, wan_publisher, identity, &peer, registry);
             let _ = events_tx.send(NodeEvent::Paired {
                 device_id: peer.device_id.clone(),
             });

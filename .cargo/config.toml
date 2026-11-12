@@ -1,0 +1,16 @@
+# Cargo configuration for CoSync
+# Strictly optimizes disk usage on space-constrained development environments.
+# See AGENTS.md §2.
+
+[build]
+# Disable incremental compilation across the workspace.
+# Saves ~336+ MB of cache in target/debug/incremental.
+incremental = false
+
+[env]
+CARGO_INCREMENTAL = "0"
+
+[alias]
+# Fetch dependencies only for the host platform to avoid downloading unused
+# multi-platform crates (Windows, Linux GTK, aws-lc-sys, etc.).
+fetch-host = "fetch --target x86_64-apple-darwin"

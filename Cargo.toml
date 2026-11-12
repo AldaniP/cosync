@@ -46,6 +46,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = [
     "ansi",
     "std",
 ] }
+libc = "0.2"
 
 # Cryptography (RustCrypto). Ed25519 and X25519 share the curve25519 backend,
 # which keeps the binary small.

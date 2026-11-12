@@ -26,6 +26,8 @@ use cosync_core::device::PeerDevice;
 pub enum Action {
     /// Send the clipboard to a device.
     CopyTo(String),
+    /// Send a file to a device.
+    SendFileTo(String),
     /// Leave the application.
     Quit,
 }
@@ -49,6 +51,8 @@ pub struct MenuState {
 #[derive(Debug, Default)]
 struct Shared {
     state: Mutex<MenuState>,
+    /// The device IDs in the order they were displayed when the menu was rebuilt.
+    displayed_peers: Mutex<Vec<String>>,
     /// The signature of the state the menu was last built from.
     signature: Mutex<Option<String>>,
     /// Whether the peer list changed since the last refresh.
@@ -122,13 +126,28 @@ define_class!(
 
             let action = if tag == QUIT_TAG {
                 Action::Quit
+            } else if tag >= 1000 {
+                let index = (tag - 1000) as usize;
+                let peers = shared()
+                    .displayed_peers
+                    .lock()
+                    .map(|p| p.clone())
+                    .unwrap_or_default();
+                match peers.get(index) {
+                    Some(device_id) => Action::SendFileTo(device_id.clone()),
+                    None => return,
+                }
             } else {
-                let peers = current().peers;
+                let peers = shared()
+                    .displayed_peers
+                    .lock()
+                    .map(|p| p.clone())
+                    .unwrap_or_default();
                 match usize::try_from(tag)
                     .ok()
                     .and_then(|index| peers.get(index))
                 {
-                    Some(peer) => Action::CopyTo(peer.device_id.clone()),
+                    Some(device_id) => Action::CopyTo(device_id.clone()),
                     None => return,
                 }
             };
@@ -243,6 +262,10 @@ fn rebuild() {
 
     menu.removeAllItems();
 
+    if let Ok(mut displayed) = shared().displayed_peers.lock() {
+        *displayed = state.peers.iter().map(|p| p.device_id.clone()).collect();
+    }
+
     let title = if state.status.is_empty() {
         "CoSync".to_owned()
     } else {
@@ -255,10 +278,15 @@ fn rebuild() {
     if state.peers.is_empty() {
         menu.addItem(&disabled_item(mtm, "No devices found"));
     } else {
-        menu.addItem(&disabled_item(mtm, "Copy the clipboard to:"));
+        menu.addItem(&disabled_item(mtm, "Connected Devices:"));
         for (index, peer) in state.peers.iter().enumerate() {
-            let item = action_item(mtm, &peer.name, index as isize);
-            menu.addItem(&item);
+            let copy_title = format!("Copy Clipboard to {}", peer.name);
+            menu.addItem(&action_item(mtm, &copy_title, index as isize));
+            let send_title = format!("Send File to {}...", peer.name);
+            menu.addItem(&action_item(mtm, &send_title, 1000 + index as isize));
+            if index + 1 < state.peers.len() {
+                menu.addItem(&NSMenuItem::separatorItem(mtm));
+            }
         }
     }
 

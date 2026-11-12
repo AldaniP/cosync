@@ -2,38 +2,62 @@
 /target/
 **/target/
 Cargo.lock.orig
+*.rs.bk
 
-# Rust
-**/*.rs.bk
-
-# Node / web (must never appear: CoSync has no web frontend)
-node_modules/
-dist/
-.vite/
-
-# Tauri / Electron leftovers - not used, guard against accidental re-introduction
-src-tauri/
-tauri.conf.json
+# Runtime / Local Data & Keys (mode 0600 identities, test runs, temp sockets)
+*.sock
+*.lock
+cosync.sock
+cosync.lock
+*.key
+*.pem
+*.cbor
+/data/
+/downloads/
+.cosync/
 
 # Android
-android/.gradle/
-android/build/
-android/app/build/
-android/local.properties
-android/.idea/
+.gradle/
+**/android/.gradle/
+**/android/build/
+**/android/app/build/
+**/android/local.properties
+**/android/.idea/
+**/android/.cxx/
 *.apk
 *.aab
 *.keystore
 !debug.keystore
 
-# macOS
-*.dSYM/
+# macOS & System
 .DS_Store
+**/.DS_Store
+*.dSYM/
+*.bundle/
+*.dmg
 
-# Editors
+# Editors & IDEs
 .idea/
 .vscode/
 *.swp
+*.swo
+*~
+*.iml
+
+# Node / web (Must never appear: CoSync has no web frontend)
+node_modules/
+dist/
+.vite/
+
+# Tauri / Electron leftovers (Guard against accidental re-introduction)
+src-tauri/
+tauri.conf.json
+
+# Logs & Environment
+*.log
+.env
+.env.*
+!.env.example
 
 # --- Research artefacts -----------------------------------------------------
 # _analysis/ contains GPL-licensed KDE Connect artefacts used for clean-room

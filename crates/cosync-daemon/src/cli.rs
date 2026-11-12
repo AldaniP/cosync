@@ -35,6 +35,15 @@ pub enum Command {
         use_lan: bool,
         /// A file to use as the clipboard.
         clipboard: Option<String>,
+        /// Directory for received files.
+        download_dir: Option<String>,
+    },
+    /// Send a file to a connected peer.
+    Send {
+        /// The target peer identifier.
+        target: String,
+        /// The path to the file.
+        path: String,
     },
     /// Encode or decode a wire frame.
     Frame {
@@ -57,19 +66,24 @@ COMMANDS:
     id                   Print this device's identifier
     paths                Print where CoSync keeps its data
     trust <list|remove>  Inspect or modify the trust store
+    send <TARGET> <FILE> Send a file to a connected peer
     run                  Run the headless node
     frame <encode|decode> ...
                          Inspect the wire format
     help                 Print this message
 
 RUN:
-    cosync run [--name NAME] [--port PORT] [--accept-first] [--clipboard FILE] [--no-lan]
+    cosync run [--name NAME] [--port PORT] [--accept-first] [--clipboard FILE] [--download-dir DIR] [--no-lan]
 
     --name         The name other devices see (default: the host name)
     --port         The TCP port to listen on (default: a free one)
     --accept-first Accept a new peer without asking for a confirmation
     --clipboard    A file to use as the clipboard
+    --download-dir Directory to store received files (default: ~/Downloads/CoSync)
     --no-lan       Do not use the local network, reach peers through the relay
+
+SEND:
+    cosync send <DEVICE_ID> <FILE_PATH>
 
 TRUST:
     cosync trust list              List the pinned peers
@@ -107,6 +121,15 @@ where
         "trust" => Ok(Command::Trust {
             args: args.collect(),
         }),
+        "send" => {
+            let target = args.next().ok_or_else(|| {
+                anyhow::anyhow!("`send` requires a target device ID: cosync send <TARGET> <FILE>")
+            })?;
+            let path = args.next().ok_or_else(|| {
+                anyhow::anyhow!("`send` requires a file path: cosync send <TARGET> <FILE>")
+            })?;
+            Ok(Command::Send { target, path })
+        }
         "run" => parse_run(args),
         "frame" => Ok(Command::Frame {
             args: args.collect(),
@@ -127,6 +150,7 @@ fn parse_run(args: impl Iterator<Item = String>) -> Result<Command> {
     let mut port = 0u16;
     let mut accept_first = false;
     let mut clipboard: Option<String> = None;
+    let mut download_dir: Option<String> = None;
     let mut use_lan = true;
 
     let mut args = args.peekable();
@@ -154,6 +178,12 @@ fn parse_run(args: impl Iterator<Item = String>) -> Result<Command> {
                         .ok_or_else(|| anyhow::anyhow!("--clipboard needs a value"))?,
                 );
             }
+            "--download-dir" | "--downloads" => {
+                download_dir = Some(
+                    args.next()
+                        .ok_or_else(|| anyhow::anyhow!("--download-dir needs a value"))?,
+                );
+            }
             other => bail!("run: unknown option {other:?}\n\n{USAGE}"),
         }
     }
@@ -163,6 +193,7 @@ fn parse_run(args: impl Iterator<Item = String>) -> Result<Command> {
         port,
         accept_first,
         clipboard,
+        download_dir,
         use_lan,
     })
 }
@@ -213,6 +244,7 @@ mod tests {
                 port: 1234,
                 accept_first: true,
                 clipboard: None,
+                download_dir: None,
                 use_lan: true,
             }
         );
@@ -227,7 +259,24 @@ mod tests {
                 port: 0,
                 accept_first: false,
                 clipboard: None,
+                download_dir: None,
                 use_lan: true,
+            }
+        );
+    }
+
+    #[test]
+    fn send_subcommand_parses_target_and_file() {
+        assert_eq!(
+            parse(args(&[
+                "send",
+                "ou6xgpft5zognxpwh3cebwrpjej4eo2l",
+                "/tmp/photo.jpg"
+            ]))
+            .unwrap(),
+            Command::Send {
+                target: "ou6xgpft5zognxpwh3cebwrpjej4eo2l".to_owned(),
+                path: "/tmp/photo.jpg".to_owned(),
             }
         );
     }
