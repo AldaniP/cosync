@@ -27,6 +27,8 @@
 #![deny(unsafe_code)]
 #![warn(missing_debug_implementations)]
 
+pub mod crypto;
 pub mod protocol;
 
+pub use crypto::{CryptoError, DeviceIdentity, Handshake, Role, Session};
 pub use protocol::{Body, Frame, FrameFlags, Packet, PacketType, ProtocolError};

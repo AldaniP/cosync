@@ -116,60 +116,92 @@ HKDF-SHA256 derives:
 `device_id` is `base32-lowercase(SHA-256(ed25519_public_key))[0..32]`, i.e. 32
 characters from `[a-z2-7]`.
 
-### 4.2 HELLO exchange
+### 4.2 The two round exchange
 
-Both sides send a `HELLO` frame simultaneously:
+The exchange takes two rounds. It has to: a signature must cover the peer's
+ephemeral key, and the peer's ephemeral key cannot be inside the frame that
+carries the signature without becoming circular.
+
+**Round one - `HELLO`:**
 
 ```
 HELLO {
-  device_id:    text,
-  x_pub:        bstr(32),   // static X25519 public key
-  eph_pub:      bstr(32),   // ephemeral X25519 public key
-  signature:    bstr(64),   // Ed25519 over the transcript
-  nonce:        bstr(24),   // random, binds the session
+  device_id:  text,       // base32(sha256(ed25519_public_key))[0..32]
+  ed_pub:     bstr(32),   // Ed25519 public key, verifies the signature
+  x_pub:      bstr(32),   // static X25519 public key
+  eph_pub:    bstr(32),   // ephemeral X25519 public key
+  nonce:      bstr(24),   // random, binds the session
 }
 ```
 
-The transcript is the concatenation of the raw `HELLO` bodies, initiator first,
-with the `signature` field omitted. Each side signs the transcript it computed
-and verifies the peer's signature against the transcript it computed. Because
-the transcript contains both ephemeral public keys and both nonces, a signature
-cannot be replayed into a different session.
+**Round two - `IDENTITY`:**
 
-### 4.3 Key derivation
+```
+IDENTITY {
+  device_id:  text,
+  signature:  bstr(64),   // Ed25519 over the transcript
+  name:       text,
+  device_type: text,
+  caps_in:    [text],
+  caps_out:   [text],
+}
+```
+
+### 4.3 The transcript
+
+```
+transcript = HELLO_a || HELLO_b
+```
+
+where the two hellos are ordered by `device_id`, ascending, and each is its
+canonical CBOR encoding. Both peers compute the same bytes without having to
+agree on a role beforehand; the device with the smaller identifier is the
+client.
+
+The signature covers the whole transcript, which contains both ephemeral
+public keys and both nonces. A signature therefore cannot be replayed into a
+different session, and substituting one side's hello invalidates the other
+side's signature.
+
+`device_id` **MUST** equal `base32(sha256(ed_pub))[0..32]`. A peer that
+claims an identifier it cannot derive from the key it presents is rejected.
+
+### 4.4 Key derivation
 
 ```
 shared = X25519(ephemeral_private, peer_ephemeral_public)
 auth   = X25519(static_private,  peer_static_public)
-       | X25519(peer_static_public, static_private)
 
-prk    = HKDF-SHA256(ikm = shared || auth || transcript,
-                     salt = "cosync-v1",
-                     info = "cosync session keys")
+ikm    = shared || auth || transcript
+prk    = HKDF-SHA256(salt = "cosync-v1", ikm = ikm)
 k_c2s  = HKDF-Expand(prk, "client-to-server", 32)
 k_s2c  = HKDF-Expand(prk, "server-to-client", 32)
 k_files= HKDF-Expand(prk, "file-transfer",     32)
 ```
 
-`shared` gives forward secrecy; `auth` binds the session to the pinned static
-keys. Both are needed: `shared` alone would allow an impersonator, `auth`
-alone would lose forward secrecy.
+`shared` gives forward secrecy: a session key stays secret even if the static
+key is stolen later. `auth` proves the peer owns the static key it claims; the
+transcript alone would only bind *public* keys.
 
-### 4.4 Encryption
+A shared secret of all zeroes is rejected. A peer that supplies a low order
+point could otherwise force the ephemeral agreement to zero and destroy the
+forward secrecy of the session.
+
+### 4.5 Encryption
 
 After the handshake, every frame is sealed with ChaCha20-Poly1305:
 
-* key: `k_c2s` for the initiator's outbound direction, `k_s2c` for the other
-* nonce: a 64-bit counter, incremented per frame, prefixed with a fixed 4-byte
-  direction label (`"c2s\x00"` or `"s2c\x00"`)
-* associated data: the 12-byte frame header, so the type and length cannot be
+* key: `k_c2s` for the client's outbound direction, `k_s2c` for the other
+* nonce: 12 bytes, a 4 byte direction label (`"c2s\0"` or `"s2c\0"`) followed
+  by a 64 bit big endian counter
+* associated data: the 12 byte frame header, so the type and length cannot be
   tampered with
 
 The counter starts at zero for every session and **MUST** never be reused.
-Reaching `2^64` frames is not a practical concern, but a session is torn down
-well before that.
+The receive counter advances even when a frame fails to decrypt, so the two
+sides stay in step and a forged frame cannot be replayed.
 
-### 4.5 Reconnection
+### 4.6 Reconnection
 
 A reconnect re-runs the full handshake with fresh ephemeral keys. There is no
 session resumption: a fresh handshake is cheap and removes a whole class of
@@ -197,7 +229,7 @@ Both sides derive the same 6-digit code from the handshake transcript:
 
 ```
 sas = HKDF-SHA256(ikm = transcript, salt = "cosync-verify", info = "sas")
-      first 4 bytes, big endian, modulo 1_000_000, zero padded to 6 digits
+      first 8 bytes, big endian, modulo 1_000_000, zero padded to 6 digits
 ```
 
 The code is displayed on both devices. The user confirms on both sides. The
