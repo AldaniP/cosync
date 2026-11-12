@@ -28,6 +28,11 @@ getrandom.workspace = true
 hmac.workspace = true
 if-addrs.workspace = true
 socket2.workspace = true
+jni = { workspace = true, optional = true }
+
+[features]
+default = []
+jni = ["dep:jni"]
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }

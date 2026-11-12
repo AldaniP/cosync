@@ -316,6 +316,17 @@ impl Node {
             .map_err(|_| TransportError::Unexpected("the node has stopped".to_owned()))
     }
 
+    /// Tells the node to stop.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the node has already stopped.
+    pub fn shutdown(&self) -> Result<()> {
+        self.commands
+            .send(NodeCommand::Shutdown)
+            .map_err(|_| TransportError::Unexpected("the node has stopped".to_owned()))
+    }
+
     /// The sender the plugins use.
     #[must_use]
     pub fn plugin_sender(&self) -> PluginSender {

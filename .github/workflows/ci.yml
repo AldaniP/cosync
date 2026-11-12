@@ -88,16 +88,20 @@ jobs:
       - name: Build libcosync_core.so (arm64-v8a)
         run: |
           mkdir -p android/app/src/main/jniLibs
-          cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release -p cosync-core
-      - name: Setup Android SDK
-        if: hashFiles('android/gradlew') != ''
-        uses: android-actions/setup-android@v3
-      - name: Build Android APK (when Gradle wrapper exists)
-        if: hashFiles('android/gradlew') != ''
+          cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release -p cosync-core --features jni
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.5'
+      - name: Build Android APK
         run: |
           cd android
-          chmod +x gradlew
-          ./gradlew assembleRelease
+          gradle assembleRelease
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
         with:

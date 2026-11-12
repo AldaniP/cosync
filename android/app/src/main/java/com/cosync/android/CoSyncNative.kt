@@ -1,0 +1,78 @@
+package com.cosync.android
+
+/**
+ * JNI bindings to libcosync_core.so.
+ */
+object CoSyncNative {
+    init {
+        System.loadLibrary("cosync_core")
+    }
+
+    /**
+     * Initialises the CoSync core runtime.
+     * @param dataDir App's internal private storage directory (context.filesDir.absolutePath)
+     * @param deviceName Name displayed to other devices (e.g. Build.MODEL)
+     * @param downloadDir Directory where received files are saved (context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) or MediaStore target)
+     * @param useLan True to allow local network transport, false to force WAN-only
+     */
+    external fun nativeInit(
+        dataDir: String,
+        deviceName: String,
+        downloadDir: String,
+        useLan: Boolean
+    ): Boolean
+
+    /**
+     * Returns this device's unique 32-character identity string.
+     */
+    external fun nativeGetDeviceId(): String
+
+    /**
+     * Polls the next pending event from the Rust core.
+     * Returns empty string or delimited event string:
+     * - "CONNECTED|<deviceId>|<name>|<deviceType>"
+     * - "DISCONNECTED|<deviceId>"
+     * - "PAIRING_NEEDED|<deviceId>|<code>"
+     * - "PAIRED|<deviceId>"
+     * - "SHARE_RECEIVED|<kind>|<name>|<pathOrContent>|<size>"
+     * - "SHARE_COMPLETED|<id>"
+     * - "SHARE_FAILED|<id>|<error>"
+     * - "NOTICE|<message>"
+     */
+    external fun nativePollEvent(): String
+
+    /**
+     * Confirms a 6-digit pairing request from a peer.
+     */
+    external fun nativeConfirmPairing(deviceId: String): Boolean
+
+    /**
+     * Rejects a pairing request from a peer.
+     */
+    external fun nativeRejectPairing(deviceId: String): Boolean
+
+    /**
+     * Sends clipboard text to a specific peer (or all connected peers if deviceId is empty).
+     */
+    external fun nativeSendClipboard(deviceId: String, text: String): Boolean
+
+    /**
+     * Sends a local file to a target peer. Returns transfer ID, or empty string on error.
+     */
+    external fun nativeSendFile(deviceId: String, filePath: String): String
+
+    /**
+     * Sends text or a URL directly to a target peer.
+     */
+    external fun nativeSendText(deviceId: String, text: String, isUrl: Boolean): Boolean
+
+    /**
+     * Returns current clipboard text stored in memory from network sync.
+     */
+    external fun nativeGetClipboardText(): String
+
+    /**
+     * Shuts down the background node.
+     */
+    external fun nativeShutdown(): Boolean
+}

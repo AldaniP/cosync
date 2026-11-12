@@ -29,6 +29,8 @@
 
 pub mod crypto;
 pub mod device;
+#[cfg(feature = "jni")]
+pub mod ffi;
 pub mod node;
 pub mod plugin;
 pub mod protocol;
