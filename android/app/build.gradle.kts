@@ -11,8 +11,11 @@ android {
         applicationId = "com.cosync.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        // The release workflow derives both from the git tag, so every tagged
+        // build has a higher version code than the one before it. Without
+        // this, an in-app update could never be installed over the old APK.
+        versionCode = providers.gradleProperty("cosyncVersionCode").orNull?.toIntOrNull() ?: 1
+        versionName = providers.gradleProperty("cosyncVersionName").orNull ?: "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

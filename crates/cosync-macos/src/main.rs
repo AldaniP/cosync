@@ -12,6 +12,8 @@
 mod clipboard;
 #[cfg(target_os = "macos")]
 mod menu;
+#[cfg(target_os = "macos")]
+mod updater;
 
 #[cfg(target_os = "macos")]
 use std::sync::Arc;
@@ -95,6 +97,15 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
 
     let mut node = builder.start().await?;
     let mut events = node.take_events().expect("the node hands out its events");
+
+    // Check for updates shortly after startup (silent)
+    tokio::spawn(async {
+        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        let _ = tokio::task::spawn_blocking(|| {
+            check_and_handle_updates(false);
+        })
+        .await;
+    });
 
     let mut peers = Vec::new();
     let mut pending_pairings: Vec<(String, String)> = Vec::new();
@@ -284,6 +295,11 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                             status: String::new(),
                         });
                     }
+                    Action::CheckForUpdates => {
+                        tokio::task::spawn_blocking(move || {
+                            check_and_handle_updates(true);
+                        });
+                    }
                     Action::Quit => {
                         cancel_picker();
                         menu::request_quit();
@@ -380,6 +396,59 @@ fn pick_file() -> Option<std::path::PathBuf> {
         }
     }
     None
+}
+
+/// Checks for application updates from GitHub releases and optionally prompts the user.
+#[cfg(target_os = "macos")]
+fn check_and_handle_updates(interactive: bool) {
+    let Some(_lock) = updater::UpdateLock::try_acquire() else {
+        if interactive {
+            show_notification(
+                "CoSync Update",
+                "An update check or installation is already in progress.",
+            );
+        }
+        return;
+    };
+
+    let current_version = env!("CARGO_PKG_VERSION");
+    match updater::fetch_latest_release() {
+        Ok(info) => {
+            if updater::is_newer(&info.version, current_version) {
+                if interactive {
+                    if updater::ask_user_to_update(&info.version) {
+                        show_notification("CoSync Update", "Downloading and applying update...");
+                        if let Err(e) = updater::apply_update(&info) {
+                            show_notification("CoSync Update Failed", &format!("{e}"));
+                        }
+                    }
+                } else {
+                    show_notification(
+                        "CoSync Update Available",
+                        &format!(
+                            "Version v{} is available (current: v{current_version}). Click Menu -> Check for Updates to install.",
+                            info.version
+                        ),
+                    );
+                }
+            } else if interactive {
+                show_notification(
+                    "CoSync",
+                    &format!("You're up to date! CoSync v{current_version} is the latest version."),
+                );
+            }
+        }
+        Err(e) => {
+            if interactive {
+                show_notification(
+                    "CoSync Update",
+                    &format!("Failed to check for updates: {e}"),
+                );
+            } else {
+                tracing::debug!("silent update check failed: {e}");
+            }
+        }
+    }
 }
 
 #[cfg(not(target_os = "macos"))]

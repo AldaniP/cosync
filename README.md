@@ -28,11 +28,11 @@ macOS (menu bar)  <---- E2E encrypted session ---->  Android (Kotlin shell)
 | M0 | Workspace, wire format, protocol specification | done |
 | M1 | Core: crypto handshake, trust store, LAN discovery, CLI | done |
 | M2 | Clipboard plugin + macOS menu bar app | done |
-| M3 | Share plugin (chunked stream + SHA-256) | next |
+| M3 | Share plugin (chunked stream + SHA-256) | done |
 | M4 | WAN transport (MQTT relay, LAN to WAN failover) | done |
-| M5 | Android shell (JNI, tile, share sheet) | |
-| M6 | Notification plugin (mirror + reply) | |
-| M7 | Packaging, ad-hoc signing, size budget | |
+| M5 | Android shell (JNI, tile, share sheet) | done |
+| M6 | Notification plugin (mirror + reply) | done |
+| M7 | Packaging, ad-hoc signing, size budget, in-app updates | in progress |
 
 See [`PLAN.md`](PLAN.md) for the full design and [`AGENTS.md`](AGENTS.md) for
 the engineering rules this repository follows.

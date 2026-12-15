@@ -1,21 +1,33 @@
 package com.cosync.android
 
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Bundle
+import android.view.View
 import android.widget.Button
+import android.widget.EditText
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * Main Activity showing CoSync status, device identity, and manual controls.
+ * Main Activity showing CoSync status, device identity, manual controls, and auto-updater.
  */
 class MainActivity : AppCompatActivity() {
+
+    private val activityJob = Job()
+    private val activityScope = CoroutineScope(Dispatchers.Main + activityJob)
+
+    override fun onDestroy() {
+        super.onDestroy()
+        activityJob.cancel()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -28,6 +40,19 @@ class MainActivity : AppCompatActivity() {
         val txtDeviceId = findViewById<TextView>(R.id.txtDeviceId)
         val btnSendClipboard = findViewById<Button>(R.id.btnSendClipboard)
         val btnRefresh = findViewById<Button>(R.id.btnRefresh)
+        val txtAppVersion = findViewById<TextView>(R.id.txtAppVersion)
+        val btnCheckUpdates = findViewById<Button>(R.id.btnCheckUpdates)
+        val progressUpdate = findViewById<ProgressBar>(R.id.progressUpdate)
+        val txtUpdateStatus = findViewById<TextView>(R.id.txtUpdateStatus)
+
+        val currentVer = UpdateManager.getCurrentVersion(this)
+        txtAppVersion.text = "Version: $currentVer"
+
+        // Allow long-clicking the version to configure optional GitHub Token or custom release feed URL
+        txtAppVersion.setOnLongClickListener {
+            showUpdateSettingsDialog()
+            true
+        }
 
         fun updateUi() {
             val deviceId = CoSyncNative.nativeGetDeviceId()
@@ -50,5 +75,132 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Clipboard is empty", Toast.LENGTH_SHORT).show()
             }
         }
+
+        btnCheckUpdates.setOnClickListener {
+            btnCheckUpdates.isEnabled = false
+            txtUpdateStatus.visibility = View.VISIBLE
+            txtUpdateStatus.text = "Checking for updates..."
+            progressUpdate.visibility = View.VISIBLE
+            progressUpdate.isIndeterminate = true
+
+            activityScope.launch {
+                val result = UpdateManager.checkForUpdate(this@MainActivity)
+                if (isFinishing || isDestroyed) return@launch
+                progressUpdate.visibility = View.GONE
+                btnCheckUpdates.isEnabled = true
+
+                result.onSuccess { info ->
+                    if (isFinishing || isDestroyed) return@onSuccess
+                    if (info.isNewer) {
+                        txtUpdateStatus.text = "Update available: v${info.version}"
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Update Available: v${info.version}")
+                            .setMessage(
+                                "A new version of CoSync is available.\n\n" +
+                                        (info.releaseNotes ?: "Bug fixes and improvements.") +
+                                        "\n\nWould you like to download and install it now?"
+                            )
+                            .setPositiveButton("Download & Install") { _, _ ->
+                                startUpdateDownload(info, btnCheckUpdates, progressUpdate, txtUpdateStatus)
+                            }
+                            .setNegativeButton("Later", null)
+                            .show()
+                    } else {
+                        txtUpdateStatus.text = "CoSync is up to date (v$currentVer)"
+                        Toast.makeText(this@MainActivity, "You have the latest version", Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure { err ->
+                    if (isFinishing || isDestroyed) return@onFailure
+                    val errorMsg = err.message ?: "Unknown error"
+                    txtUpdateStatus.text = "Update check failed"
+                    Toast.makeText(this@MainActivity, "Failed to check update: $errorMsg", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // If returning from "Install unknown apps" settings screen, resume installation immediately
+        UpdateManager.resumePendingInstall(this)
+    }
+
+    private fun startUpdateDownload(
+        info: UpdateInfo,
+        btnCheckUpdates: Button,
+        progressUpdate: ProgressBar,
+        txtUpdateStatus: TextView
+    ) {
+        btnCheckUpdates.isEnabled = false
+        progressUpdate.visibility = View.VISIBLE
+        progressUpdate.isIndeterminate = false
+        progressUpdate.progress = 0
+        txtUpdateStatus.visibility = View.VISIBLE
+        txtUpdateStatus.text = "Downloading v${info.version} (0%)..."
+
+        activityScope.launch {
+            val downloadResult = UpdateManager.downloadApk(
+                context = this@MainActivity,
+                downloadUrl = info.downloadUrl,
+                checksumUrl = info.checksumUrl
+            ) { percent ->
+                activityScope.launch(Dispatchers.Main) {
+                    progressUpdate.progress = percent
+                    txtUpdateStatus.text = "Downloading v${info.version} ($percent%)..."
+                }
+            }
+
+            btnCheckUpdates.isEnabled = true
+            progressUpdate.visibility = View.GONE
+            if (isFinishing || isDestroyed) return@launch
+
+            downloadResult.onSuccess { apkFile ->
+                if (isFinishing || isDestroyed) return@onSuccess
+                txtUpdateStatus.text = "Download complete. Starting installer..."
+                UpdateManager.installApk(this@MainActivity, apkFile)
+            }.onFailure { err ->
+                if (isFinishing || isDestroyed) return@onFailure
+                txtUpdateStatus.text = "Download failed"
+                Toast.makeText(
+                    this@MainActivity,
+                    "Failed to download update: ${err.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    private fun showUpdateSettingsDialog() {
+        val currentToken = UpdateManager.getSavedToken(this) ?: ""
+        val currentUrl = UpdateManager.getCustomUpdateUrl(this) ?: ""
+
+        val layout = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(50, 20, 50, 10)
+        }
+
+        val tokenInput = EditText(this).apply {
+            hint = "GitHub Token (optional, for private repo)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(currentToken)
+        }
+        val urlInput = EditText(this).apply {
+            hint = "Custom Update API URL (optional)"
+            setText(currentUrl)
+        }
+
+        layout.addView(tokenInput)
+        layout.addView(urlInput)
+
+        AlertDialog.Builder(this)
+            .setTitle("Update Settings")
+            .setView(layout)
+            .setPositiveButton("Save") { _, _ ->
+                UpdateManager.saveToken(this, tokenInput.text.toString())
+                UpdateManager.saveCustomUpdateUrl(this, urlInput.text.toString())
+                Toast.makeText(this, "Update settings saved", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 }

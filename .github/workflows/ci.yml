@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -64,8 +65,19 @@ jobs:
         with:
           shared-key: cosync
       - run: cargo build --workspace --release
+      - name: Package macOS App Bundle
+        run: |
+          ./scripts/package-macos.sh
+          mkdir -p dist
+          ditto -c -k --keepParent target/bundle/CoSync.app dist/cosync-macos.zip
+      - name: Upload macOS App Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: cosync-macos-zip
+          path: dist/cosync-macos.zip
+          if-no-files-found: error
       - name: Report binary size
-        run: ls -lh target/release/cosync target/release/cosync-macos
+        run: ls -lh target/release/cosync target/release/cosync-macos dist/cosync-macos.zip
 
   # The Android shell needs the NDK and the Android SDK, which is several
   # gigabytes. Offloading Android build to CI keeps the local development machine free.
@@ -98,12 +110,51 @@ jobs:
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.5'
+      - name: Ensure Persistent Release Signing Key
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkey -v -keystore ~/.android/debug.keystore -alias androiddebugkey \
+              -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=CoSync,O=CoSync,C=US"
+          fi
+      - name: Compute version from tag
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
+            echo "VERSION_CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))" >> "$GITHUB_ENV"
+            echo "VERSION_NAME=$VERSION" >> "$GITHUB_ENV"
+          else
+            echo "VERSION_CODE=1" >> "$GITHUB_ENV"
+            echo "VERSION_NAME=0.1.0" >> "$GITHUB_ENV"
+          fi
       - name: Build Android APK
         run: |
           cd android
-          gradle assembleRelease
+          gradle assembleRelease -PcosyncVersionCode=$VERSION_CODE -PcosyncVersionName=$VERSION_NAME
           mkdir -p ../dist
           cp app/build/outputs/apk/release/*.apk ../dist/cosync-release.apk
+      - name: Verify Android APK is Signed
+        run: |
+          echo "==> Verifying APK signature..."
+          APKSIGNER=""
+          if command -v apksigner >/dev/null 2>&1; then
+            APKSIGNER="$(command -v apksigner)"
+          elif [ -n "${ANDROID_HOME:-}" ] && [ -d "${ANDROID_HOME}/build-tools" ]; then
+            APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          elif [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -d "${ANDROID_SDK_ROOT}/build-tools" ]; then
+            APKSIGNER="$(find "${ANDROID_SDK_ROOT}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          fi
+
+          if [ -z "${APKSIGNER}" ] || [ ! -x "${APKSIGNER}" ]; then
+            echo "Error: apksigner tool not found in CI environment"
+            exit 1
+          fi
+
+          echo "Using apksigner: ${APKSIGNER}"
+          "${APKSIGNER}" verify --verbose dist/cosync-release.apk
+          echo "✓ dist/cosync-release.apk signature verified successfully"
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
@@ -118,3 +169,37 @@ jobs:
             android/app/src/main/jniLibs/arm64-v8a/libcosync_core.so
             dist/cosync-release.apk
           if-no-files-found: warn
+
+  release:
+    name: publish github release
+    needs: [build-linux, build-macos, android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: cosync-android-apk
+          path: dist
+      - name: Download macOS Zip
+        uses: actions/download-artifact@v4
+        with:
+          name: cosync-macos-zip
+          path: dist
+      - name: Generate release checksums
+        run: |
+          cd dist
+          shasum -a 256 cosync-release.apk | awk '{print $1}' > cosync-release.apk.sha256
+          shasum -a 256 cosync-macos.zip | awk '{print $1}' > cosync-macos.zip.sha256
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/cosync-release.apk
+            dist/cosync-release.apk.sha256
+            dist/cosync-macos.zip
+            dist/cosync-macos.zip.sha256
+          generate_release_notes: true
