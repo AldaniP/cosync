@@ -63,3 +63,7 @@ tauri.conf.json
 # _analysis/ contains GPL-licensed KDE Connect artefacts used for clean-room
 # study only. It must NEVER be committed (AGENTS.md section 1).
 _analysis/
+
+# Python
+__pycache__/
+*.pyc

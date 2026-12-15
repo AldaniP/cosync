@@ -22,6 +22,14 @@ cp "${RELEASE_BIN}" "${MACOS_DIR}/cosync-macos"
 chmod +x "${MACOS_DIR}/cosync-macos"
 cp "${ROOT_DIR}/crates/cosync-macos/Info.plist" "${CONTENTS_DIR}/Info.plist"
 
+# The icon. Info.plist names it (CFBundleIconFile = AppIcon), so the bundle is
+# incomplete without it.
+if [ -f "${ROOT_DIR}/crates/cosync-macos/Resources/AppIcon.icns" ]; then
+    cp "${ROOT_DIR}/crates/cosync-macos/Resources/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
+else
+    echo "! AppIcon.icns is missing, run scripts/make-icons.py"
+fi
+
 echo "==> Applying ad-hoc codesign..."
 if command -v codesign >/dev/null 2>&1; then
     codesign --force --deep --sign - \
