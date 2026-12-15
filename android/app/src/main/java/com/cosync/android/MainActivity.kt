@@ -2,7 +2,11 @@ package com.cosync.android
 
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -24,6 +28,18 @@ class MainActivity : AppCompatActivity() {
     private val activityJob = Job()
     private val activityScope = CoroutineScope(Dispatchers.Main + activityJob)
 
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var statusView: TextView? = null
+    private var pairingDialog: AlertDialog? = null
+
+    /** Keeps the status block in step with the service while the screen is visible. */
+    private val refreshStatus = object : Runnable {
+        override fun run() {
+            showStatus()
+            uiHandler.postDelayed(this, 1000)
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         activityJob.cancel()
@@ -38,6 +54,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         val txtDeviceId = findViewById<TextView>(R.id.txtDeviceId)
+        statusView = findViewById(R.id.txtStatus)
         val btnSendClipboard = findViewById<Button>(R.id.btnSendClipboard)
         val btnRefresh = findViewById<Button>(R.id.btnRefresh)
         val txtAppVersion = findViewById<TextView>(R.id.txtAppVersion)
@@ -113,7 +130,21 @@ class MainActivity : AppCompatActivity() {
                     if (isFinishing || isDestroyed) return@onFailure
                     val errorMsg = err.message ?: "Unknown error"
                     txtUpdateStatus.text = "Update check failed"
-                    Toast.makeText(this@MainActivity, "Failed to check update: $errorMsg", Toast.LENGTH_LONG).show()
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Update check failed")
+                        .setMessage(
+                            "$errorMsg\n\n" +
+                                "A private repository needs a GitHub token: long-press the version " +
+                                "number below to add one.\n\n" +
+                                "You can also download the APK from the release page."
+                        )
+                        .setPositiveButton("Open release page") { _, _ ->
+                            startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(UpdateManager.RELEASES_PAGE))
+                            )
+                        }
+                        .setNegativeButton("Close", null)
+                        .show()
                 }
             }
         }
@@ -123,6 +154,67 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         // If returning from "Install unknown apps" settings screen, resume installation immediately
         UpdateManager.resumePendingInstall(this)
+        uiHandler.post(refreshStatus)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        uiHandler.removeCallbacks(refreshStatus)
+    }
+
+    /**
+     * Shows the connection state and asks about a pairing request.
+     *
+     * The state comes from the service, which is the only writer, so this
+     * method only has to render it.
+     */
+    private fun showStatus() {
+        val state = CoSyncStatus.state
+        statusView?.text = buildString {
+            append(state.text)
+            if (state.peers.isNotEmpty()) {
+                append("\n\n")
+                for ((id, name) in state.peers) {
+                    append("- ")
+                    append(name)
+                    append("  (")
+                    append(id.take(8))
+                    append(")")
+                    append('\n')
+                }
+            }
+        }
+
+        val device = state.pairingDevice
+        val code = state.pairingCode
+
+        // The request may have been answered from the notification.
+        if (device == null || code == null) {
+            if (pairingDialog?.isShowing == true) {
+                pairingDialog?.dismiss()
+            }
+            return
+        }
+
+        if (pairingDialog == null) {
+            pairingDialog = AlertDialog.Builder(this)
+                .setTitle("Pairing request")
+                .setMessage(
+                    "A device wants to pair:\n\n$device\n\n" +
+                        "Code: $code\n\n" +
+                        "Check that the same code is shown on the other device."
+                )
+                .setPositiveButton("Accept") { _, _ ->
+                    CoSyncService.confirmPairing(this, device)
+                    CoSyncStatus.pairingResolved()
+                }
+                .setNegativeButton("Reject") { _, _ ->
+                    CoSyncService.rejectPairing(this, device)
+                    CoSyncStatus.pairingResolved()
+                }
+                .setOnDismissListener { pairingDialog = null }
+                .show()
+        }
     }
 
     private fun startUpdateDownload(

@@ -33,6 +33,9 @@ object UpdateManager {
 
     private const val GITHUB_REPO = "AldaniP/cosync"
     private const val DEFAULT_RELEASE_API = "https://api.github.com/repos/$GITHUB_REPO/releases/latest"
+
+    /** Where a user can always download the latest APK by hand. */
+    val RELEASES_PAGE: String = "https://github.com/$GITHUB_REPO/releases/latest"
     private const val PREFS_NAME = "cosync_update_prefs"
     private const val KEY_GITHUB_TOKEN = "github_token"
     private const val KEY_CUSTOM_UPDATE_URL = "custom_update_url"
@@ -70,7 +73,11 @@ object UpdateManager {
         try {
             val apiUrl = customUrl ?: DEFAULT_RELEASE_API
             val jsonStr = fetchUrlString(apiUrl, token)
-                ?: return@withContext Result.failure(Exception("Empty response from release server"))
+                ?: return@withContext Result.failure(
+                    Exception(
+                        "The release feed could not be read. A private repository needs a GitHub token."
+                    )
+                )
 
             val root = JSONObject(jsonStr)
             val tagName = root.optString("tag_name", "").ifEmpty {

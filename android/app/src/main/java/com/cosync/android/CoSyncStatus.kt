@@ -1,0 +1,71 @@
+package com.cosync.android
+
+/**
+ * The state of the background node, shared between the service and the UI.
+ *
+ * The service is the only writer and the Activity reads it while it is
+ * resumed. Both run in the same process, so a plain object is enough: no
+ * binder and no broadcast are needed.
+ *
+ * The whole state is one immutable value behind a `@Volatile` field, so the
+ * reader always sees a consistent snapshot instead of a half-updated list.
+ */
+data class CoSyncState(
+    val text: String,
+    val peers: List<Pair<String, String>>,
+    val pairingDevice: String?,
+    val pairingCode: String?
+)
+
+object CoSyncStatus {
+
+    @Volatile
+    var state = CoSyncState(
+        text = "Starting node...",
+        peers = emptyList(),
+        pairingDevice = null,
+        pairingCode = null
+    )
+        private set
+
+    @Synchronized
+    fun peerConnected(deviceId: String, name: String) {
+        val peers = state.peers.filterNot { it.first == deviceId } + (deviceId to name)
+        state = state.copy(
+            peers = peers,
+            text = "Connected to " + peers.joinToString { it.second }
+        )
+    }
+
+    @Synchronized
+    fun peerDisconnected(deviceId: String) {
+        val peers = state.peers.filterNot { it.first == deviceId }
+        state = state.copy(
+            peers = peers,
+            text = if (peers.isEmpty()) {
+                "Waiting for devices..."
+            } else {
+                "Connected to " + peers.joinToString { it.second }
+            }
+        )
+    }
+
+    @Synchronized
+    fun pairingNeeded(deviceId: String, code: String) {
+        state = state.copy(
+            text = "Pairing request from $deviceId (code $code)",
+            pairingDevice = deviceId,
+            pairingCode = code
+        )
+    }
+
+    @Synchronized
+    fun pairingResolved() {
+        state = state.copy(pairingDevice = null, pairingCode = null)
+    }
+
+    @Synchronized
+    fun note(message: String) {
+        state = state.copy(text = message)
+    }
+}

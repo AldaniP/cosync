@@ -39,6 +39,7 @@ class CoSyncService : Service() {
 
     companion object {
         const val CHANNEL_ID = "cosync_service_channel"
+        const val PAIRING_CHANNEL_ID = "cosync_pairing_channel"
         const val NOTIFICATION_ID = 1001
         const val PAIRING_NOTIFICATION_ID = 2001
 
@@ -68,7 +69,39 @@ class CoSyncService : Service() {
                 action = ACTION_SEND_CLIPBOARD
                 putExtra(EXTRA_CLIPBOARD_TEXT, text)
             }
-            context.startService(intent)
+            startSafely(context, intent)
+        }
+
+        fun confirmPairing(context: Context, deviceId: String) {
+            sendDeviceCommand(context, ACTION_CONFIRM_PAIRING, deviceId)
+        }
+
+        fun rejectPairing(context: Context, deviceId: String) {
+            sendDeviceCommand(context, ACTION_REJECT_PAIRING, deviceId)
+        }
+
+        private fun sendDeviceCommand(context: Context, action: String, deviceId: String) {
+            val intent = Intent(context, CoSyncService::class.java).apply {
+                this.action = action
+                putExtra(EXTRA_DEVICE_ID, deviceId)
+            }
+            startSafely(context, intent)
+        }
+
+        /**
+         * Starts the service from any context.
+         *
+         * From Android 8 the plain `startService` throws when the app is in
+         * the background, which is exactly where the tile and the share
+         * receiver run. The service goes to the foreground immediately, so
+         * `startForegroundService` is the right call.
+         */
+        private fun startSafely(context: Context, intent: Intent) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
         }
     }
 
@@ -205,18 +238,23 @@ class CoSyncService : Service() {
                 }
             }
             "CONNECTED" -> {
+                val deviceId = parts.getOrNull(1) ?: ""
                 val name = parts.getOrNull(2) ?: "Device"
+                CoSyncStatus.peerConnected(deviceId, name)
                 updateNotification("Connected to $name")
             }
             "DISCONNECTED" -> {
+                CoSyncStatus.peerDisconnected(parts.getOrNull(1) ?: "")
                 updateNotification("Waiting for devices...")
             }
             "PAIRING_NEEDED" -> {
                 val deviceId = parts.getOrNull(1) ?: return
                 val code = parts.getOrNull(2) ?: return
+                CoSyncStatus.pairingNeeded(deviceId, code)
                 showPairingNotification(deviceId, code)
             }
             "PAIRED" -> {
+                CoSyncStatus.pairingResolved()
                 updateNotification("Device paired successfully")
             }
             "SHARE_RECEIVED" -> {
@@ -240,6 +278,7 @@ class CoSyncService : Service() {
             "NOTICE" -> {
                 val notice = parts.getOrNull(1) ?: ""
                 Log.i(TAG, "Notice: $notice")
+                CoSyncStatus.note(notice)
             }
         }
     }
@@ -315,7 +354,7 @@ class CoSyncService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notif = NotificationCompat.Builder(this, CHANNEL_ID)
+        val notif = NotificationCompat.Builder(this, PAIRING_CHANNEL_ID)
             .setContentTitle("CoSync Pairing Request")
             .setContentText("Pairing Code: $code - Verify this code matches your Mac")
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
@@ -341,15 +380,27 @@ class CoSyncService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
+            val manager = getSystemService(NotificationManager::class.java)
+
+            val service = NotificationChannel(
                 CHANNEL_ID,
                 "CoSync Background Service",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = "Keeps CoSync sync connection active"
             }
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(channel)
+            manager.createNotificationChannel(service)
+
+            // A pairing request has to be noticed, so it gets its own high
+            // importance channel instead of the quiet service one.
+            val pairing = NotificationChannel(
+                PAIRING_CHANNEL_ID,
+                "CoSync Pairing Requests",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Asks you to confirm a new device"
+            }
+            manager.createNotificationChannel(pairing)
         }
     }
 
