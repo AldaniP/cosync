@@ -1505,3 +1505,98 @@ fn now_seconds() -> u64 {
         .map(|d| d.as_secs())
         .unwrap_or(0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn trusted(id: &str, name: &str) -> TrustedPeer {
+        TrustedPeer {
+            device_id: id.to_owned(),
+            signing_public: [1; 32],
+            agreement_public: [2; 32],
+            name: name.to_owned(),
+            device_type: DeviceType::Phone,
+            paired_at: 0,
+        }
+    }
+
+    fn peer(id: &str, name: &str) -> PeerDevice {
+        PeerDevice::new(
+            id,
+            name,
+            DeviceType::Phone,
+            [1; 32],
+            [2; 32],
+            Vec::new(),
+            Vec::new(),
+        )
+    }
+
+    #[test]
+    fn a_paired_device_is_listed_even_when_it_is_away() {
+        // This is the "was connected" half of the list: the device is not
+        // reachable, but the user still has to see it to manage it.
+        let mut trust = TrustStore::new();
+        trust.pin(trusted("aaaa", "Old Phone"));
+
+        let entries = device_entries(&trust, &[]);
+
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].device_id, "aaaa");
+        assert_eq!(entries[0].name, "Old Phone");
+        assert!(entries[0].paired);
+        assert!(!entries[0].connected);
+    }
+
+    #[test]
+    fn a_connected_device_is_marked_connected() {
+        let mut trust = TrustStore::new();
+        trust.pin(trusted("aaaa", "Phone"));
+
+        let entries = device_entries(&trust, &[peer("aaaa", "Phone")]);
+
+        assert_eq!(entries.len(), 1, "no duplicate for a connected pair");
+        assert!(entries[0].connected);
+        assert!(entries[0].paired);
+    }
+
+    #[test]
+    fn a_device_that_is_not_paired_yet_is_still_listed() {
+        // During pairing the device is connected but not trusted.
+        let entries = device_entries(&TrustStore::new(), &[peer("bbbb", "New Phone")]);
+
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].device_id, "bbbb");
+        assert!(entries[0].connected);
+        assert!(!entries[0].paired);
+    }
+
+    #[test]
+    fn connected_devices_come_first_then_by_name() {
+        let mut trust = TrustStore::new();
+        trust.pin(trusted("aaaa", "Zulu Phone"));
+        trust.pin(trusted("bbbb", "Alpha Laptop"));
+
+        let entries = device_entries(&trust, &[peer("cccc", "Connected")]);
+
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["Connected", "Alpha Laptop", "Zulu Phone"]);
+    }
+
+    #[test]
+    fn the_label_marks_the_connection() {
+        let mut trust = TrustStore::new();
+        trust.pin(trusted("aaaa", "Phone"));
+
+        let connected = &device_entries(&trust, &[peer("aaaa", "Phone")])[0];
+        let away = &device_entries(&trust, &[])[0];
+
+        assert!(
+            connected.label().starts_with('\u{25cf}'),
+            "{}",
+            connected.label()
+        );
+        assert!(away.label().starts_with('\u{25cb}'), "{}", away.label());
+    }
+}
