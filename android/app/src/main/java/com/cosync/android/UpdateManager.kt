@@ -224,14 +224,17 @@ object UpdateManager {
                 )
             }
 
-            val expected = fetchUrlString(checksumUrl, token)
-                ?.trim()
-                ?.split(Regex("\\s+"))
-                ?.firstOrNull()
-                ?.lowercase()
-                ?: return@withContext Result.failure(Exception("Could not read the checksum")).also {
-                    destination.delete()
-                }
+            val checksumText = fetchUrlString(checksumUrl, token)
+            if (checksumText.isNullOrBlank()) {
+                destination.delete()
+                return@withContext Result.failure(Exception("Could not read the checksum"))
+            }
+
+            val expected = checksumText.trim().split(Regex("\\s+")).firstOrNull()?.lowercase()
+            if (expected.isNullOrBlank()) {
+                destination.delete()
+                return@withContext Result.failure(Exception("The checksum file is empty"))
+            }
 
             val actual = sha256(destination)
             if (actual != expected) {
