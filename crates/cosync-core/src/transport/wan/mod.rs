@@ -201,6 +201,26 @@ impl WanPublisher {
     }
 }
 
+/// The TLS configuration used for the broker connections.
+///
+/// The roots are compiled in rather than read from the platform. On Android
+/// there is no OpenSSL-style certificate directory, so the platform store
+/// cannot be found: rustls-native-certs fails and rumqttc's default
+/// configuration panics inside the connection task, which leaves the relay
+/// silently dead while everything else keeps working. The Mozilla bundle is
+/// the same set of authorities the system trusts, and it behaves identically
+/// on every platform CoSync runs on.
+fn tls_config() -> rumqttc::TlsConfiguration {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+
+    let config = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+
+    rumqttc::TlsConfiguration::Rustls(std::sync::Arc::new(config))
+}
+
 /// Keeps one broker connection alive.
 ///
 /// The connection is retried with a growing pause, so a broker that is down
@@ -217,7 +237,7 @@ async fn run_broker(
 
     loop {
         let mut options = MqttOptions::new(client_id.clone(), broker.host.to_owned(), broker.port);
-        options.set_transport(Transport::tls_with_default_config());
+        options.set_transport(Transport::tls_with_config(tls_config()));
         options.set_keep_alive(Duration::from_secs(30));
         options.set_clean_start(true);
         options.set_connection_timeout(15);
@@ -311,6 +331,17 @@ async fn run_broker(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tls_configuration_uses_the_bundled_roots() {
+        // The platform store is deliberately not used: on Android it cannot
+        // even be located. If the bundle ever went missing, every TLS
+        // connection would fail, so it is checked here.
+        assert!(!webpki_roots::TLS_SERVER_ROOTS.is_empty());
+
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = tls_config();
+    }
 
     #[test]
     fn the_transport_needs_at_least_one_broker() {

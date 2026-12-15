@@ -873,6 +873,37 @@ async fn run(
                             Ok(None) => {}
                             Err(error) => {
                                 tracing::debug!("a relay message was refused: {error}");
+
+                                // The peer may have restarted with fresh keys, in which
+                                // case this session can never work again: its ephemeral
+                                // secret is not the one the peer derived from. Starting
+                                // over re-runs the hello exchange. Nothing is lost if the
+                                // message was merely corrupt, because a fresh session is
+                                // cheap and the old one was unusable anyway.
+                                if handle.session.is_established() {
+                                    if let Some(trusted) = trust.get(&wan_device_id) {
+                                        if let Ok(pair) =
+                                            identity.pair_secret(&trusted.agreement_public)
+                                        {
+                                            if let Ok(fresh) = WanSession::new(
+                                                pair,
+                                                &identity.device_id(),
+                                                &wan_device_id,
+                                                &trusted.name,
+                                                registry.capabilities_in(),
+                                                registry.capabilities_out(),
+                                            ) {
+                                                let sub = fresh.subscribe_topic();
+                                                let _ = handle.publisher.subscribe(&sub);
+                                                handle.session = fresh;
+                                                handle.subscribed_topic = sub;
+                                                if let Some(link) = links.get_mut(&wan_device_id) {
+                                                    link.wan = false;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -935,6 +966,42 @@ async fn run(
                 // alive. The hello is published a few times a second, which
                 // is enough to find a peer within a moment without being a
                 // burden on the broker.
+                // A peer that was paired while the node was running has no
+                // relay session yet. Creating it here instead of at start up
+                // means pairing takes effect immediately, without a restart.
+                if let Some(publisher) = &wan_publisher {
+                    for peer in trust.iter() {
+                        if wan_sessions.contains_key(&peer.device_id) {
+                            continue;
+                        }
+                        let Ok(pair) = identity.pair_secret(&peer.agreement_public) else {
+                            continue;
+                        };
+                        let Ok(session) = WanSession::new(
+                            pair,
+                            &identity.device_id(),
+                            &peer.device_id,
+                            &peer.name,
+                            registry.capabilities_in(),
+                            registry.capabilities_out(),
+                        ) else {
+                            continue;
+                        };
+
+                        let sub_topic = session.subscribe_topic();
+                        let _ = publisher.subscribe(&sub_topic);
+                        tracing::debug!("relay session created for {}", peer.device_id);
+                        wan_sessions.insert(
+                            peer.device_id.clone(),
+                            WanHandle {
+                                publisher: publisher.clone(),
+                                session,
+                                subscribed_topic: sub_topic,
+                            },
+                        );
+                    }
+                }
+
                 if Instant::now() >= next_hello {
                     next_hello = Instant::now() + WAN_HELLO_INTERVAL;
                     for handle in wan_sessions.values_mut() {

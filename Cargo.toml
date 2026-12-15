@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -78,6 +78,10 @@ rustls = { version = "0.23", default-features = false, features = [
     "tls12",
     "logging",
 ] }
+# The Mozilla root bundle, compiled in. The platform store cannot be used:
+# Android has no OpenSSL-style certificate directory, so loading it fails
+# there and every TLS connection would be refused.
+webpki-roots = "1"
 
 # Networking helpers (kept deliberately tiny).
 if-addrs = "0.13"
