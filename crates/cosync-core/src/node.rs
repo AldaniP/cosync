@@ -56,6 +56,13 @@ const WAN_HELLO_INTERVAL: Duration = Duration::from_secs(3);
 /// other one no matter which broker each of them ended up on.
 const WAN_BROKERS: [Broker; 2] = crate::transport::wan::broker::DEFAULT_BROKERS;
 
+/// How often the trust store is read again from disk.
+///
+/// Pairing can happen outside this process: the command line, or the menu bar
+/// app while the daemon runs. Reloading is cheap (a small file) and makes such
+/// a pairing take effect without a restart.
+const TRUST_RELOAD_INTERVAL: Duration = Duration::from_secs(5);
+
 /// How long we wait for the peer to connect to us before we do it ourselves.
 ///
 /// The peer with the smaller identifier opens the connection, so the two
@@ -661,6 +668,7 @@ async fn run(
 
     let mut next_ping = Instant::now() + PING_INTERVAL;
     let mut next_hello = Instant::now() + WAN_HELLO_INTERVAL;
+    let mut next_reload = Instant::now() + TRUST_RELOAD_INTERVAL;
 
     loop {
         tokio::select! {
@@ -969,6 +977,14 @@ async fn run(
                 // alive. The hello is published a few times a second, which
                 // is enough to find a peer within a moment without being a
                 // burden on the broker.
+                // A pairing may have happened in another process.
+                if Instant::now() >= next_reload {
+                    next_reload = Instant::now() + TRUST_RELOAD_INTERVAL;
+                    if let Ok(reloaded) = TrustStore::load(&trust_path) {
+                        trust = reloaded;
+                    }
+                }
+
                 // A peer that was paired while the node was running has no
                 // relay session yet. Creating it here instead of at start up
                 // means pairing takes effect immediately, without a restart.

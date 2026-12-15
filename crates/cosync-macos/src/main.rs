@@ -23,11 +23,17 @@ use anyhow::Result;
 #[cfg(target_os = "macos")]
 use cosync_core::device::DeviceType;
 #[cfg(target_os = "macos")]
+use cosync_core::device::{TrustStore, TrustedPeer};
+#[cfg(target_os = "macos")]
 use cosync_core::node::{Node, NodeConfig, NodeEvent};
 #[cfg(target_os = "macos")]
 use cosync_core::plugin::clipboard::{ClipboardAccess, ClipboardPlugin, CLIPBOARD_SET};
 #[cfg(target_os = "macos")]
 use cosync_core::protocol::Packet;
+#[cfg(target_os = "macos")]
+use cosync_core::store::{identity_path, load_or_create, trust_store_path};
+#[cfg(target_os = "macos")]
+use cosync_core::transport::wan::broker::DEFAULT_BROKERS;
 #[cfg(target_os = "macos")]
 use objc2_foundation::MainThreadMarker;
 
@@ -295,6 +301,13 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                             status: String::new(),
                         });
                     }
+                    Action::PairWithCode => {
+                        tokio::spawn(async move {
+                            if let Err(error) = pair_with_code().await {
+                                show_notification("CoSync Pairing", &format!("{error}"));
+                            }
+                        });
+                    }
                     Action::CheckForUpdates => {
                         tokio::task::spawn_blocking(move || {
                             check_and_handle_updates(true);
@@ -309,6 +322,106 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
             }
         }
     }
+}
+
+/// Pairs with another device using a code the user types.
+///
+/// The other device shows the code; nothing needs to be on the same network.
+#[cfg(target_os = "macos")]
+async fn pair_with_code() -> Result<()> {
+    use std::time::Duration;
+
+    let typed = tokio::task::spawn_blocking(ask_for_code)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("cancelled"))?;
+
+    let identity = load_or_create(&identity_path()?)?;
+    let trust_path = trust_store_path()?;
+    let mut trust = TrustStore::load(&trust_path)?;
+
+    let name = host_name();
+    let request = cosync_core::pairing::PairingRequest {
+        code: &typed,
+        name: &name,
+        device_type: DeviceType::Desktop,
+        capabilities_in: Vec::new(),
+        capabilities_out: Vec::new(),
+        brokers: &DEFAULT_BROKERS,
+        timeout: Duration::from_secs(120),
+    };
+
+    let peer = cosync_core::pairing::run_pairing(&identity, request, |peer, sas| async move {
+        tokio::task::spawn_blocking(move || confirm_pairing(&peer.name, &sas))
+            .await
+            .unwrap_or(false)
+    })
+    .await?;
+
+    trust.pin(TrustedPeer {
+        device_id: peer.device_id.clone(),
+        signing_public: peer.signing_public,
+        agreement_public: peer.agreement_public,
+        name: peer.name.clone(),
+        device_type: peer.device_type,
+        paired_at: now_seconds(),
+    });
+    trust.save(&trust_path)?;
+
+    // The node reads the trust store again every few seconds, so the new
+    // device is picked up without a restart.
+    show_notification("CoSync", &format!("Paired with {}", peer.name));
+    Ok(())
+}
+
+/// Asks the user for the pairing code.
+#[cfg(target_os = "macos")]
+fn ask_for_code() -> Option<String> {
+    let script = r#"display dialog "Enter the pairing code shown on the other device:" default answer "" with title "CoSync Pairing" buttons {"Cancel", "Continue"} default button "Continue""#;
+    let output = std::process::Command::new("osascript")
+        .arg("-e")
+        .arg(script)
+        .output()
+        .ok()?;
+
+    let text = String::from_utf8_lossy(&output.stdout);
+    let code = text.split("text returned:").nth(1)?.trim().to_owned();
+    if code.is_empty() {
+        None
+    } else {
+        Some(code)
+    }
+}
+
+/// Asks the user whether the six digit code matches.
+#[cfg(target_os = "macos")]
+fn confirm_pairing(name: &str, code: &str) -> bool {
+    // The name and the code are passed as arguments, never pasted into the
+    // script, so nothing from the network can become AppleScript code.
+    let script = r#"on run argv
+display dialog "Pair with " & (item 2 of argv) & "?" & linefeed & linefeed & "The code on both screens must match: " & (item 1 of argv) buttons {"Cancel", "Pair"} default button "Pair" with title "CoSync Pairing"
+end run"#;
+
+    let output = std::process::Command::new("osascript")
+        .arg("-e")
+        .arg(script)
+        .arg("--")
+        .arg(code)
+        .arg(name)
+        .output();
+
+    match output {
+        Ok(output) => String::from_utf8_lossy(&output.stdout).contains("button returned:Pair"),
+        Err(_) => false,
+    }
+}
+
+/// Seconds since the Unix epoch.
+#[cfg(target_os = "macos")]
+fn now_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// The name of this machine.

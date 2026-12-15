@@ -14,7 +14,9 @@ data class CoSyncState(
     val text: String,
     val peers: List<Pair<String, String>>,
     val pairingDevice: String?,
-    val pairingCode: String?
+    val pairingCode: String?,
+    /** True when the code comes from a pairing over the relay, not from a LAN link. */
+    val codePairing: Boolean
 )
 
 object CoSyncStatus {
@@ -24,7 +26,8 @@ object CoSyncStatus {
         text = "Starting node...",
         peers = emptyList(),
         pairingDevice = null,
-        pairingCode = null
+        pairingCode = null,
+        codePairing = false
     )
         private set
 
@@ -55,13 +58,28 @@ object CoSyncStatus {
         state = state.copy(
             text = "Pairing request from $deviceId (code $code)",
             pairingDevice = deviceId,
-            pairingCode = code
+            pairingCode = code,
+            codePairing = false
+        )
+    }
+
+    /**
+     * A pairing over the relay has reached the point where the user has to
+     * compare the code.
+     */
+    @Synchronized
+    fun codePairingReady(sas: String, peerName: String) {
+        state = state.copy(
+            text = "Pairing with $peerName (code $sas)...",
+            pairingDevice = peerName,
+            pairingCode = sas,
+            codePairing = true
         )
     }
 
     @Synchronized
     fun pairingResolved() {
-        state = state.copy(pairingDevice = null, pairingCode = null)
+        state = state.copy(pairingDevice = null, pairingCode = null, codePairing = false)
     }
 
     @Synchronized

@@ -48,8 +48,12 @@ class CoSyncService : Service() {
         const val ACTION_SEND_CLIPBOARD = "com.cosync.android.action.SEND_CLIPBOARD"
         const val ACTION_CONFIRM_PAIRING = "com.cosync.android.action.CONFIRM_PAIRING"
         const val ACTION_REJECT_PAIRING = "com.cosync.android.action.REJECT_PAIRING"
+        const val ACTION_START_PAIRING = "com.cosync.android.action.START_PAIRING"
+        const val ACTION_CONFIRM_CODE_PAIRING = "com.cosync.android.action.CONFIRM_CODE_PAIRING"
         const val EXTRA_CLIPBOARD_TEXT = "extra_clipboard_text"
         const val EXTRA_DEVICE_ID = "extra_device_id"
+        const val EXTRA_PAIRING_CODE = "extra_pairing_code"
+        const val EXTRA_ACCEPT = "extra_accept"
 
         const val TAG = "CoSyncService"
 
@@ -78,6 +82,24 @@ class CoSyncService : Service() {
 
         fun rejectPairing(context: Context, deviceId: String) {
             sendDeviceCommand(context, ACTION_REJECT_PAIRING, deviceId)
+        }
+
+        /** Starts a pairing over the relay with a code the user typed. */
+        fun startPairing(context: Context, code: String) {
+            val intent = Intent(context, CoSyncService::class.java).apply {
+                action = ACTION_START_PAIRING
+                putExtra(EXTRA_PAIRING_CODE, code)
+            }
+            startSafely(context, intent)
+        }
+
+        /** Answers the code pairing that is waiting for the user. */
+        fun confirmCodePairing(context: Context, accept: Boolean) {
+            val intent = Intent(context, CoSyncService::class.java).apply {
+                action = ACTION_CONFIRM_CODE_PAIRING
+                putExtra(EXTRA_ACCEPT, accept)
+            }
+            startSafely(context, intent)
         }
 
         private fun sendDeviceCommand(context: Context, action: String, deviceId: String) {
@@ -144,6 +166,25 @@ class CoSyncService : Service() {
                         }
                     }
                 }
+                return START_STICKY
+            }
+            ACTION_START_PAIRING -> {
+                startInForeground()
+                val code = intent.getStringExtra(EXTRA_PAIRING_CODE) ?: ""
+                if (code.isNotEmpty()) {
+                    serviceScope.launch {
+                        if (ensureNodeStarted().await()) {
+                            if (!CoSyncNative.nativeStartPairing(code)) {
+                                CoSyncStatus.note("A pairing is already running")
+                            }
+                        }
+                    }
+                }
+                return START_STICKY
+            }
+            ACTION_CONFIRM_CODE_PAIRING -> {
+                startInForeground()
+                CoSyncNative.nativeConfirmPairingCode(intent.getBooleanExtra(EXTRA_ACCEPT, false))
                 return START_STICKY
             }
             ACTION_SEND_CLIPBOARD -> {
@@ -246,6 +287,19 @@ class CoSyncService : Service() {
             "DISCONNECTED" -> {
                 CoSyncStatus.peerDisconnected(parts.getOrNull(1) ?: "")
                 updateNotification("Waiting for devices...")
+            }
+            "PAIRING_READY" -> {
+                val sas = parts.getOrNull(1) ?: return
+                val name = parts.getOrNull(2) ?: "Device"
+                CoSyncStatus.codePairingReady(sas, name)
+            }
+            "PAIRING_DONE" -> {
+                CoSyncStatus.pairingResolved()
+                CoSyncStatus.note("Paired with ${parts.getOrNull(2) ?: "device"}")
+            }
+            "PAIRING_FAILED" -> {
+                CoSyncStatus.pairingResolved()
+                CoSyncStatus.note("Pairing failed: ${parts.getOrNull(1) ?: "unknown error"}")
             }
             "PAIRING_NEEDED" -> {
                 val deviceId = parts.getOrNull(1) ?: return

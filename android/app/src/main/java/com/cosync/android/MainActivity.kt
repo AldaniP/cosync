@@ -56,6 +56,7 @@ class MainActivity : AppCompatActivity() {
         val txtDeviceId = findViewById<TextView>(R.id.txtDeviceId)
         statusView = findViewById(R.id.txtStatus)
         val btnSendClipboard = findViewById<Button>(R.id.btnSendClipboard)
+        val btnPairCode = findViewById<Button>(R.id.btnPairCode)
         val btnRefresh = findViewById<Button>(R.id.btnRefresh)
         val txtAppVersion = findViewById<TextView>(R.id.txtAppVersion)
         val btnCheckUpdates = findViewById<Button>(R.id.btnCheckUpdates)
@@ -80,6 +81,31 @@ class MainActivity : AppCompatActivity() {
 
         btnRefresh.setOnClickListener {
             updateUi()
+        }
+
+        btnPairCode.setOnClickListener {
+            val input = EditText(this).apply {
+                hint = "abcd-efgh-ijkl-mnop"
+                inputType = android.text.InputType.TYPE_CLASS_TEXT
+            }
+
+            AlertDialog.Builder(this)
+                .setTitle("Pair with code")
+                .setMessage(
+                    "Type the code shown on the other device.\n\n" +
+                        "The two devices do not have to be on the same network."
+                )
+                .setView(input)
+                .setPositiveButton("Start") { _, _ ->
+                    val code = input.text.toString().trim()
+                    if (code.isEmpty()) {
+                        Toast.makeText(this, "Enter the code first", Toast.LENGTH_SHORT).show()
+                    } else {
+                        CoSyncService.startPairing(this, code)
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
         }
 
         btnSendClipboard.setOnClickListener {
@@ -197,19 +223,34 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (pairingDialog == null) {
+            val codePairing = state.codePairing
+
             pairingDialog = AlertDialog.Builder(this)
                 .setTitle("Pairing request")
                 .setMessage(
-                    "A device wants to pair:\n\n$device\n\n" +
-                        "Code: $code\n\n" +
-                        "Check that the same code is shown on the other device."
+                    if (codePairing) {
+                        "Pair with $device?\n\nCode: $code\n\n" +
+                            "Check that the same code is shown on the other device."
+                    } else {
+                        "A device wants to pair:\n\n$device\n\n" +
+                            "Code: $code\n\n" +
+                            "Check that the same code is shown on the other device."
+                    }
                 )
                 .setPositiveButton("Accept") { _, _ ->
-                    CoSyncService.confirmPairing(this, device)
+                    if (codePairing) {
+                        CoSyncService.confirmCodePairing(this, true)
+                    } else {
+                        CoSyncService.confirmPairing(this, device)
+                    }
                     CoSyncStatus.pairingResolved()
                 }
                 .setNegativeButton("Reject") { _, _ ->
-                    CoSyncService.rejectPairing(this, device)
+                    if (codePairing) {
+                        CoSyncService.confirmCodePairing(this, false)
+                    } else {
+                        CoSyncService.rejectPairing(this, device)
+                    }
                     CoSyncStatus.pairingResolved()
                 }
                 .setOnDismissListener { pairingDialog = null }

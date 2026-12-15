@@ -33,6 +33,9 @@ object CoSyncNative {
      * - "CONNECTED|<deviceId>|<name>|<deviceType>"
      * - "DISCONNECTED|<deviceId>"
      * - "PAIRING_NEEDED|<deviceId>|<code>"
+     * - "PAIRING_READY|<sas>|<peerName>|<peerId>"
+     * - "PAIRING_DONE|<peerId>|<peerName>"
+     * - "PAIRING_FAILED|<error>"
      * - "PAIRED|<deviceId>"
      * - "SHARE_RECEIVED|<kind>|<name>|<pathOrContent>|<size>"
      * - "SHARE_COMPLETED|<id>"
@@ -58,6 +61,20 @@ object CoSyncNative {
      * Sends clipboard text to a specific peer (or all connected peers if deviceId is empty).
      */
     external fun nativeSendClipboard(deviceId: String, text: String): Boolean
+
+    /**
+     * Starts pairing with a device using a code the user typed.
+     *
+     * The progress is reported through nativePollEvent:
+     * "PAIRING_READY|<sas>|<peerName>|<peerId>", "PAIRING_DONE|<peerId>|<peerName>"
+     * or "PAIRING_FAILED|<error>".
+     */
+    external fun nativeStartPairing(code: String): Boolean
+
+    /**
+     * Answers the pairing that is waiting for the user.
+     */
+    external fun nativeConfirmPairingCode(accept: Boolean): Boolean
 
     /**
      * Sends a local file to a target peer. Returns transfer ID, or empty string on error.

@@ -40,6 +40,7 @@
 //! the six digits are what proves nobody is sitting in the middle.
 
 use std::collections::VecDeque;
+use std::time::Duration;
 
 use hkdf::Hkdf;
 use sha2::{Digest, Sha256};
@@ -52,6 +53,9 @@ use crate::crypto::DeviceIdentity;
 use crate::device::DeviceType;
 use crate::protocol::frame::{Frame, HEADER_LEN};
 use crate::protocol::{Body, PacketType, MAX_FRAME_LEN};
+use crate::transport::wan::broker::Broker;
+use crate::transport::wan::WanTransport;
+use crate::transport::TransportError;
 
 /// The number of characters in a pairing code.
 pub const CODE_LEN: usize = 16;
@@ -146,6 +150,18 @@ fn code_secret(code: &str) -> [u8; 32] {
     hkdf.expand(b"pair-code-secret", &mut secret)
         .expect("32 bytes is a valid HKDF output length");
     secret
+}
+
+/// A client identifier for a pairing connection.
+///
+/// It must differ from the one the running node uses, otherwise two MQTT
+/// connections with the same identifier would keep disconnecting each other.
+#[must_use]
+pub fn pairing_client_id(device_id: &str) -> String {
+    let mut suffix = [0u8; 4];
+    let _ = getrandom::fill(&mut suffix);
+    let suffix: String = suffix.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{device_id}-pair-{suffix}")
 }
 
 /// The rendezvous topic for a pairing code.
@@ -473,6 +489,145 @@ impl PairingSession {
         self.remember_sent(&wire);
         self.identity_wire = Some(wire.clone());
         Ok(PairingStep::Send(wire))
+    }
+}
+
+/// How often the hello is repeated while the peer has not answered.
+pub const HELLO_INTERVAL: Duration = Duration::from_secs(3);
+
+/// Everything a pairing needs.
+#[derive(Debug, Clone)]
+pub struct PairingRequest<'a> {
+    /// The code the user carried over.
+    pub code: &'a str,
+    /// The name this device shows to the other one.
+    pub name: &'a str,
+    /// The kind of device this is.
+    pub device_type: DeviceType,
+    /// The plugin packet types this device can receive.
+    pub capabilities_in: Vec<String>,
+    /// The plugin packet types this device can send.
+    pub capabilities_out: Vec<String>,
+    /// The brokers to rendezvous on.
+    pub brokers: &'a [Broker],
+    /// How long to wait for the other device.
+    pub timeout: Duration,
+}
+
+/// Runs a pairing until the user confirms or the time runs out.
+///
+/// `confirm` is called with the peer and the six digit code once both
+/// identities are known. Returning `false` rejects the pairing.
+///
+/// The three front ends - the command line, the macOS menu and the Android
+/// service - all call this function and only differ in how they ask the user,
+/// so the protocol logic exists once.
+///
+/// # Errors
+///
+/// Returns an error when the code is malformed, the relay cannot be reached,
+/// the pairing does not complete in time or the user rejects it.
+pub async fn run_pairing<F, Fut>(
+    identity: &DeviceIdentity,
+    request: PairingRequest<'_>,
+    confirm: F,
+) -> std::result::Result<PairingPeer, TransportError>
+where
+    F: FnOnce(PairingPeer, String) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let PairingRequest {
+        code,
+        name,
+        device_type,
+        capabilities_in,
+        capabilities_out,
+        brokers,
+        timeout,
+    } = request;
+
+    let code = normalize_code(code)?;
+
+    let topic = rendezvous_topic(&code);
+    let client_id = pairing_client_id(&identity.device_id());
+
+    let mut transport = WanTransport::connect(brokers, &client_id)?;
+    let publisher = transport.publisher();
+    publisher.subscribe(&topic)?;
+
+    // Read the incoming messages in the background so the hello can be
+    // repeated while we wait.
+    let (incoming_tx, mut incoming) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Ok((_topic, payload)) = transport.recv().await {
+            if incoming_tx.send(payload).is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut session = PairingSession::new(
+        &code,
+        identity,
+        name,
+        device_type,
+        capabilities_in,
+        capabilities_out,
+    )?;
+
+    let deadline = std::time::Instant::now() + timeout;
+    let mut next_hello = std::time::Instant::now();
+
+    loop {
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return Err(TransportError::Unexpected(
+                "no device joined in time".to_owned(),
+            ));
+        }
+
+        // Establishment is one-sided: it only means that *we* have the peer's
+        // hello. The peer may still be waiting for ours, so the hello keeps
+        // going out until the peer's identity arrives. The identity is
+        // repeated with the very same bytes, so the frame counter stays in
+        // step.
+        if now >= next_hello && session.peer().is_none() {
+            next_hello = now + HELLO_INTERVAL;
+            publisher.publish(&topic, session.hello()?)?;
+            if let Some(identity) = session.repeat_identity() {
+                publisher.publish(&topic, identity)?;
+            }
+        }
+
+        let wait = next_hello
+            .saturating_duration_since(std::time::Instant::now())
+            .min(deadline.saturating_duration_since(std::time::Instant::now()));
+
+        let Ok(Some(payload)) = tokio::time::timeout(wait, incoming.recv()).await else {
+            continue;
+        };
+
+        match session.handle(&payload)? {
+            PairingStep::Nothing => {}
+            PairingStep::Send(bytes) => {
+                publisher.publish(&topic, bytes)?;
+            }
+            PairingStep::Ready => {
+                let peer = session
+                    .peer()
+                    .cloned()
+                    .ok_or_else(|| TransportError::Unexpected("the peer is missing".to_owned()))?;
+                let sas = session.sas().unwrap_or_default().to_owned();
+
+                if !confirm(peer.clone(), sas).await {
+                    return Err(TransportError::Unexpected(
+                        "the pairing was rejected".to_owned(),
+                    ));
+                }
+
+                return Ok(peer);
+            }
+        }
     }
 }
 

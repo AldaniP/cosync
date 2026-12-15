@@ -72,6 +72,10 @@ struct AndroidNodeState {
     share_rx: Mutex<Option<tokio::sync::broadcast::Receiver<ShareEvent>>>,
     notification_rx: Mutex<Option<tokio::sync::broadcast::Receiver<NotificationEvent>>>,
     last_polled_clipboard_ver: Mutex<u64>,
+    /// Answers a pairing that is waiting for the user.
+    pairing: Mutex<Option<tokio::sync::oneshot::Sender<bool>>>,
+    /// What the pairing task reports to the Kotlin shell.
+    pairing_events: Mutex<std::collections::VecDeque<String>>,
 }
 
 static NODE_STATE: OnceLock<AndroidNodeState> = OnceLock::new();
@@ -148,6 +152,8 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
                 share_rx: Mutex::new(Some(share_rx)),
                 notification_rx: Mutex::new(Some(notification_rx)),
                 last_polled_clipboard_ver: Mutex::new(0),
+                pairing: Mutex::new(None),
+                pairing_events: Mutex::new(std::collections::VecDeque::new()),
             };
 
             let _ = NODE_STATE.set(state);
@@ -180,6 +186,154 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeGetDeviceId<'c
     outcome.resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// Starts pairing with a code the user typed.
+///
+/// The result is reported through `nativePollEvent`:
+/// `PAIRING_READY|<sas>|<peerName>|<peerId>` asks the user to compare the code,
+/// `PAIRING_DONE|<peerId>|<peerName>` means the device was paired, and
+/// `PAIRING_FAILED|<error>` means it was not.
+///
+/// Returns false when a pairing is already running or the node is not up.
+#[no_mangle]
+pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeStartPairing<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    j_code: JString<'caller>,
+) -> jboolean {
+    let outcome = unowned_env.with_env(
+        |_env| -> std::result::Result<jboolean, jni::errors::Error> {
+            let code = j_code.to_string();
+
+            let Some(state) = NODE_STATE.get() else {
+                return Ok(JNI_FALSE);
+            };
+
+            let (confirm_tx, confirm_rx) = tokio::sync::oneshot::channel();
+
+            {
+                let Ok(mut slot) = state.pairing.lock() else {
+                    return Ok(JNI_FALSE);
+                };
+                if slot.is_some() {
+                    // One pairing at a time.
+                    return Ok(JNI_FALSE);
+                }
+                *slot = Some(confirm_tx);
+            }
+
+            state
+                ._runtime
+                .spawn(run_pairing_task(state, code, confirm_rx));
+
+            Ok(JNI_TRUE)
+        },
+    );
+
+    outcome.resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Answers the pairing that is waiting for the user.
+#[no_mangle]
+pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeConfirmPairingCode<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    j_accept: jboolean,
+) -> jboolean {
+    let outcome = unowned_env.with_env(
+        |_env| -> std::result::Result<jboolean, jni::errors::Error> {
+            let Some(state) = NODE_STATE.get() else {
+                return Ok(JNI_FALSE);
+            };
+
+            let Ok(mut slot) = state.pairing.lock() else {
+                return Ok(JNI_FALSE);
+            };
+
+            match slot.take() {
+                Some(sender) => {
+                    let _ = sender.send(j_accept != JNI_FALSE);
+                    Ok(JNI_TRUE)
+                }
+                None => Ok(JNI_FALSE),
+            }
+        },
+    );
+
+    outcome.resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Puts a pairing event in the queue the Kotlin shell polls.
+fn push_pairing_event(state: &AndroidNodeState, event: String) {
+    if let Ok(mut queue) = state.pairing_events.lock() {
+        queue.push_back(event);
+        while queue.len() > 32 {
+            queue.pop_front();
+        }
+    }
+}
+
+/// Pairs with a device and reports the progress.
+async fn run_pairing_task(
+    state: &'static AndroidNodeState,
+    code: String,
+    confirm_rx: tokio::sync::oneshot::Receiver<bool>,
+) {
+    use std::time::Duration;
+
+    let outcome = async {
+        let identity = load_or_create(&crate::store::identity_path()?)?;
+        let trust_path = crate::store::trust_store_path()?;
+        let mut trust = crate::device::TrustStore::load(&trust_path)?;
+
+        let request = crate::pairing::PairingRequest {
+            code: &code,
+            name: "Android",
+            device_type: DeviceType::Phone,
+            capabilities_in: Vec::new(),
+            capabilities_out: Vec::new(),
+            brokers: &crate::transport::wan::broker::DEFAULT_BROKERS,
+            timeout: Duration::from_secs(120),
+        };
+
+        let peer = crate::pairing::run_pairing(&identity, request, |peer, sas| async move {
+            push_pairing_event(
+                state,
+                format!("PAIRING_READY|{sas}|{}|{}", peer.name, peer.device_id),
+            );
+            confirm_rx.await.unwrap_or(false)
+        })
+        .await?;
+
+        trust.pin(crate::device::TrustedPeer {
+            device_id: peer.device_id.clone(),
+            signing_public: peer.signing_public,
+            agreement_public: peer.agreement_public,
+            name: peer.name.clone(),
+            device_type: peer.device_type,
+            paired_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+        });
+        trust.save(&trust_path)?;
+
+        Ok::<_, crate::transport::TransportError>(peer)
+    }
+    .await;
+
+    match outcome {
+        Ok(peer) => push_pairing_event(
+            state,
+            format!("PAIRING_DONE|{}|{}", peer.device_id, peer.name),
+        ),
+        Err(error) => push_pairing_event(state, format!("PAIRING_FAILED|{error}")),
+    }
+
+    if let Ok(mut slot) = state.pairing.lock() {
+        *slot = None;
+    }
+}
+
 /// Polls for the next pending event (NodeEvent or ShareEvent) as a delimited string.
 /// Returns empty string if no event is currently available.
 #[no_mangle]
@@ -196,7 +350,15 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePollEvent<'cal
             }
         };
 
-        // 0. Check Clipboard updates
+        // 0. Pairing progress, which is generated by a background task.
+        if let Ok(mut queue) = state.pairing_events.lock() {
+            if let Some(event) = queue.pop_front() {
+                let jstr = JString::from_str(env, event)?;
+                return Ok(jstr.into_raw());
+            }
+        }
+
+        // 1. Check Clipboard updates
         if let Ok(mut last_ver_guard) = state.last_polled_clipboard_ver.lock() {
             let current_ver = state.clipboard.change_token().unwrap_or(0);
             if current_ver > *last_ver_guard {
