@@ -101,6 +101,23 @@ through a public MQTT broker, and the value still crosses encrypted. The
 broker sees a topic name it cannot link to a device and a payload it cannot
 read.
 
+## Android signing
+
+The APK is signed with a release key that is kept outside the repository:
+
+* locally: `~/.cosync/release-signing/cosync-release.keystore` (with the
+  passwords in `keystore.properties` next to it),
+* in CI: the repository secrets `ANDROID_KEYSTORE_BASE64`,
+  `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
+
+The key has to stay the same, otherwise Android refuses to install an update
+over the installed app and it has to be uninstalled first. **Back it up.**
+Losing it means every installed copy has to be removed before a new one can
+be installed.
+
+A local build without the key falls back to the debug key, which is fine for
+testing but cannot replace an installed APK.
+
 ## Licence
 
 `MIT OR Apache-2.0`.

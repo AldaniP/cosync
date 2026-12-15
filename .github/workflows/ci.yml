@@ -110,13 +110,30 @@ jobs:
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.5'
-      - name: Ensure Persistent Release Signing Key
+      - name: Set up the release signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          mkdir -p ~/.android
-          if [ ! -f ~/.android/debug.keystore ]; then
-            keytool -genkey -v -keystore ~/.android/debug.keystore -alias androiddebugkey \
-              -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=CoSync,O=CoSync,C=US"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            mkdir -p "$RUNNER_TEMP/signing"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/signing/cosync.keystore"
+            echo "COSYNC_KEYSTORE_PATH=$RUNNER_TEMP/signing/cosync.keystore" >> "$GITHUB_ENV"
+            echo "COSYNC_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "COSYNC_KEY_ALIAS=${ANDROID_KEY_ALIAS:-cosync}" >> "$GITHUB_ENV"
+            echo "COSYNC_KEY_PASSWORD=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+          else
+            # No key configured: the APK is signed with a throwaway debug key.
+            # It installs, but it cannot replace an existing installation.
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set, so the APK is signed with a throwaway key and cannot be installed as an update"
+            mkdir -p ~/.android
+            if [ ! -f ~/.android/debug.keystore ]; then
+              keytool -genkey -v -keystore ~/.android/debug.keystore -alias androiddebugkey \
+                -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=CoSync,O=CoSync,C=US"
+            fi
           fi
       - name: Compute version from tag
         run: |

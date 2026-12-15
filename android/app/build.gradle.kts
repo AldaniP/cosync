@@ -24,6 +24,27 @@ android {
         }
     }
 
+    // The release key comes from the environment, so the same key signs every
+    // build. Without it, Android refuses to install an update over the app it
+    // replaces ("package conflicts with an existing package"), because each
+    // CI run would otherwise generate a throwaway key.
+    //
+    // The key itself is in ~/.cosync/release-signing on the maintainer's
+    // machine and in the repository secrets as ANDROID_KEYSTORE_BASE64.
+    val keystorePath = System.getenv("COSYNC_KEYSTORE_PATH")
+    val hasReleaseKey = !keystorePath.isNullOrBlank() && file(keystorePath).exists()
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(keystorePath!!)
+                storePassword = System.getenv("COSYNC_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("COSYNC_KEY_ALIAS") ?: "cosync"
+                keyPassword = System.getenv("COSYNC_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -31,7 +52,13 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKey) {
+                signingConfigs.getByName("release")
+            } else {
+                // A debug key is fine for a local build, but an APK signed
+                // with it cannot replace one signed with another key.
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
