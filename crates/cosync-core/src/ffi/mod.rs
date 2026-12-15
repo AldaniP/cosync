@@ -186,6 +186,28 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeGetDeviceId<'c
     outcome.resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// Generates a pairing code to show on this device.
+///
+/// The code is returned grouped for reading (`abcd-efgh-ijkl-mnop`). Passing
+/// it back to `nativeStartPairing` starts the pairing, so the user only has
+/// to type it on the other device.
+#[no_mangle]
+pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeGeneratePairCode<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) -> jstring {
+    let outcome = unowned_env.with_env(|env| -> std::result::Result<jstring, jni::errors::Error> {
+        let code = crate::pairing::generate_code()
+            .map(|code| crate::pairing::group(&code))
+            .unwrap_or_default();
+
+        let jstr = JString::from_str(env, code)?;
+        Ok(jstr.into_raw())
+    });
+
+    outcome.resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// Starts pairing with a code the user typed.
 ///
 /// The result is reported through `nativePollEvent`:

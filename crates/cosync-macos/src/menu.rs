@@ -36,6 +36,8 @@ pub enum Action {
     CheckForUpdates,
     /// Pair with a device by typing a code.
     PairWithCode,
+    /// Pair with a device by showing it a code.
+    ShowPairingCode,
     /// Leave the application.
     Quit,
 }
@@ -46,6 +48,8 @@ const QUIT_TAG: isize = -1;
 const UPDATE_TAG: isize = -2;
 /// The tag of the menu item that pairs with a code.
 const PAIR_TAG: isize = -3;
+/// The tag of the menu item that shows a code.
+const PAIR_SHOW_TAG: isize = -4;
 
 /// Set when the user asked the application to stop.
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -146,6 +150,8 @@ define_class!(
                 Action::CheckForUpdates
             } else if tag == PAIR_TAG {
                 Action::PairWithCode
+            } else if tag == PAIR_SHOW_TAG {
+                Action::ShowPairingCode
             } else if (3000..4000).contains(&tag) {
                 let index = (tag - 3000) as usize;
                 let pairings = shared()
@@ -371,6 +377,7 @@ fn rebuild() {
     }
 
     menu.addItem(&NSMenuItem::separatorItem(mtm));
+    menu.addItem(&action_item(mtm, "Show Pairing Code...", PAIR_SHOW_TAG));
     menu.addItem(&action_item(mtm, "Pair with Code...", PAIR_TAG));
     menu.addItem(&action_item(mtm, "Check for Updates...", UPDATE_TAG));
     menu.addItem(&action_item(mtm, "Quit CoSync", QUIT_TAG));

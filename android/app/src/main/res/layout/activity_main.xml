@@ -79,11 +79,18 @@
             android:text="Send Clipboard to Devices" />
 
         <Button
+            android:id="@+id/btnShowPairCode"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Show Pairing Code" />
+
+        <Button
             android:id="@+id/btnPairCode"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Pair with Code (any network)" />
+            android:text="Enter Pairing Code" />
 
         <TextView
             android:layout_width="match_parent"

@@ -63,6 +63,11 @@ object CoSyncNative {
     external fun nativeSendClipboard(deviceId: String, text: String): Boolean
 
     /**
+     * Generates a pairing code to show on this device, grouped for reading.
+     */
+    external fun nativeGeneratePairCode(): String
+
+    /**
      * Starts pairing with a device using a code the user typed.
      *
      * The progress is reported through nativePollEvent:

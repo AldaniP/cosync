@@ -57,6 +57,7 @@ class MainActivity : AppCompatActivity() {
         statusView = findViewById(R.id.txtStatus)
         val btnSendClipboard = findViewById<Button>(R.id.btnSendClipboard)
         val btnPairCode = findViewById<Button>(R.id.btnPairCode)
+        val btnShowPairCode = findViewById<Button>(R.id.btnShowPairCode)
         val btnRefresh = findViewById<Button>(R.id.btnRefresh)
         val txtAppVersion = findViewById<TextView>(R.id.txtAppVersion)
         val btnCheckUpdates = findViewById<Button>(R.id.btnCheckUpdates)
@@ -83,6 +84,33 @@ class MainActivity : AppCompatActivity() {
             updateUi()
         }
 
+        // This device shows the code, the other one types it.
+        btnShowPairCode.setOnClickListener {
+            val code = CoSyncNative.nativeGeneratePairCode()
+            if (code.isEmpty()) {
+                Toast.makeText(this, "Could not generate a code", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+
+            CoSyncService.startPairing(this, code)
+
+            val shown = TextView(this).apply {
+                text = code
+                textSize = 22f
+                setPadding(0, 30, 0, 30)
+                setTextIsSelectable(true)
+                gravity = android.view.Gravity.CENTER
+            }
+
+            AlertDialog.Builder(this)
+                .setTitle("Pairing code")
+                .setMessage("Type this code on the other device.")
+                .setView(shown)
+                .setPositiveButton("Close", null)
+                .show()
+        }
+
+        // This device types the code the other one shows.
         btnPairCode.setOnClickListener {
             val input = EditText(this).apply {
                 hint = "abcd-efgh-ijkl-mnop"

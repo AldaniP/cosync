@@ -303,7 +303,14 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                     }
                     Action::PairWithCode => {
                         tokio::spawn(async move {
-                            if let Err(error) = pair_with_code().await {
+                            if let Err(error) = pair_with_code(false).await {
+                                show_notification("CoSync Pairing", &format!("{error}"));
+                            }
+                        });
+                    }
+                    Action::ShowPairingCode => {
+                        tokio::spawn(async move {
+                            if let Err(error) = pair_with_code(true).await {
                                 show_notification("CoSync Pairing", &format!("{error}"));
                             }
                         });
@@ -328,12 +335,31 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
 ///
 /// The other device shows the code; nothing needs to be on the same network.
 #[cfg(target_os = "macos")]
-async fn pair_with_code() -> Result<()> {
+async fn pair_with_code(show_code: bool) -> Result<()> {
     use std::time::Duration;
 
-    let typed = tokio::task::spawn_blocking(ask_for_code)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("cancelled"))?;
+    let typed = if show_code {
+        // The code is shown, not typed: the other device enters it. A modal
+        // dialog would block the pairing itself, so the code goes to a
+        // notification and to the menu, and the pairing starts right away.
+        let code = cosync_core::pairing::generate_code()?;
+        let grouped = cosync_core::pairing::group(&code);
+
+        show_notification(
+            "CoSync Pairing",
+            &format!("Type this code on the other device: {grouped}"),
+        );
+
+        let mut state = menu::current();
+        state.status = format!("Pairing code {grouped}");
+        menu::publish(state);
+
+        code
+    } else {
+        tokio::task::spawn_blocking(ask_for_code)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("cancelled"))?
+    };
 
     let identity = load_or_create(&identity_path()?)?;
     let trust_path = trust_store_path()?;
@@ -370,6 +396,11 @@ async fn pair_with_code() -> Result<()> {
     // The node reads the trust store again every few seconds, so the new
     // device is picked up without a restart.
     show_notification("CoSync", &format!("Paired with {}", peer.name));
+
+    let mut state = menu::current();
+    state.status = String::new();
+    menu::publish(state);
+
     Ok(())
 }
 
