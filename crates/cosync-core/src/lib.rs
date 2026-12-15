@@ -32,6 +32,7 @@ pub mod device;
 #[cfg(feature = "jni")]
 pub mod ffi;
 pub mod node;
+pub mod pairing;
 pub mod plugin;
 pub mod protocol;
 pub mod store;

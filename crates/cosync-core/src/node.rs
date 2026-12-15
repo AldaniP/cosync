@@ -379,6 +379,8 @@ struct WanHandle {
     publisher: crate::transport::wan::WanPublisher,
     session: WanSession,
     subscribed_topic: String,
+    /// How many hellos have been sent for this session.
+    hellos_sent: u32,
 }
 
 /// Sends a packet to a peer over the best link it has.
@@ -632,6 +634,7 @@ async fn run(
                         publisher: publisher.clone(),
                         session,
                         subscribed_topic: sub_topic,
+                        hellos_sent: 0,
                     },
                 );
             }
@@ -997,6 +1000,7 @@ async fn run(
                                 publisher: publisher.clone(),
                                 session,
                                 subscribed_topic: sub_topic,
+                                hellos_sent: 0,
                             },
                         );
                     }
@@ -1023,10 +1027,14 @@ async fn run(
                             }
                         }
 
-                        if handle.session.is_established() {
+                        // Establishment is one-sided, so a few extra hellos
+                        // are sent after it: the peer may have subscribed a
+                        // moment after our last announcement.
+                        if handle.session.is_established() && handle.hellos_sent >= 6 {
                             continue;
                         }
                         if let Ok(hello) = handle.session.hello() {
+                            handle.hellos_sent += 1;
                             let _ = handle
                                 .publisher
                                 .publish(&handle.session.publish_topic(), hello);
@@ -1154,6 +1162,7 @@ fn register_wan_session(
             publisher: publisher.clone(),
             session,
             subscribed_topic: sub_topic,
+            hellos_sent: 0,
         },
     );
 }

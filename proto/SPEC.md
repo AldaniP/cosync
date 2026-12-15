@@ -412,7 +412,44 @@ Copies are therefore spotted by their fingerprint and dropped.
 Both links are kept warm at the same time, so the switch does not have to wait
 for a connection to be set up. The local link always wins while it is healthy.
 
-### 8.3 Link selection *(M4)*
+### 8.3 Pairing without a shared network *(M4)*
+
+The relay needs `K_pair`, and `K_pair` only exists after pairing. To pair two
+devices that have never met, and that share no network, they rendezvous on a
+topic derived from a code the user carries over by hand.
+
+```
+code       16 characters of Base32 = 80 bits, grouped abcd-efgh-ijkl-mnop
+secret     HKDF(code, "pair-code-secret")
+topic      "cosync/v1/pair/" + hex(HKDF(secret, "pair-topic")[0..16])
+```
+
+Why 80 bits: any anonymous client may subscribe to a topic it can name, so
+the code is the only thing protecting the rendezvous. Six digits would be
+guessed in a million tries; sixteen Base32 characters are out of reach.
+
+The exchange reuses the `HELLO` of the relay handshake, sealed with the code
+secret, followed by an `IDENTITY` message inside the session:
+
+```
+A --- HELLO (sealed with the code secret) ---> B
+A <-- HELLO (sealed with the code secret) ---- B
+     both derive the session keys and a six digit code
+A --- IDENTITY (sealed) ----------------------> B
+A <-- IDENTITY (sealed) ---------------------- B
+     the user compares the six digits and confirms
+```
+
+The six digits come from the transcript, so a man in the middle who knows the
+code still cannot make both screens show the same digits. Confirming pins the
+peer's public keys, and from then on the normal relay path is used.
+
+The topic is shared by both devices, so each receives its own messages back
+from the broker. Those echoes are recognised and dropped: an echo can never be
+opened, and a failed attempt would consume a receive counter the peer's next
+frame needs.
+
+### 8.4 Link selection *(M4)*
 
 ```
 cost(link) = base_cost(scope) + rtt_ms / 20 + staleness_penalty

@@ -187,10 +187,9 @@ impl WanHandshake {
         let hello = self.decode(wire)?;
 
         if hello.sender_id == self.local_sender_id {
-            // The relay hands our own hello back to us.
-            return Err(CryptoError::MalformedHandshake(
-                "the hello is our own".to_owned(),
-            ));
+            // The relay hands our own hello back to us. That is expected,
+            // not an error, so it gets its own variant.
+            return Err(CryptoError::OwnHello);
         }
 
         let skew = now_seconds().abs_diff(hello.timestamp);

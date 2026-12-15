@@ -45,6 +45,17 @@ pub enum Command {
         /// The path to the file.
         path: String,
     },
+    /// Pair with a device over the relay, using a shared code.
+    Pair {
+        /// The code to join with. When absent, one is generated.
+        code: Option<String>,
+        /// Accept without asking.
+        yes: bool,
+        /// How long to wait for the other device.
+        timeout: u64,
+        /// The name other devices see.
+        name: Option<String>,
+    },
     /// Encode or decode a wire frame.
     Frame {
         /// Arguments after the `frame` verb.
@@ -68,9 +79,17 @@ COMMANDS:
     trust <list|remove>  Inspect or modify the trust store
     send <TARGET> <FILE> Send a file to a connected peer
     run                  Run the headless node
+    pair [CODE]          Pair with a device over the relay
     frame <encode|decode> ...
                          Inspect the wire format
     help                 Print this message
+
+PAIR:
+    cosync pair [CODE] [--yes] [--timeout SECONDS] [--name NAME]
+
+    Without CODE a code is generated and shown; type it on the other device.
+    With CODE the device joins the pairing that code belongs to. The two
+    devices do not have to be on the same network.
 
 RUN:
     cosync run [--name NAME] [--port PORT] [--accept-first] [--clipboard FILE] [--download-dir DIR] [--no-lan]
@@ -131,6 +150,7 @@ where
             Ok(Command::Send { target, path })
         }
         "run" => parse_run(args),
+        "pair" => parse_pair(args),
         "frame" => Ok(Command::Frame {
             args: args.collect(),
         }),
@@ -142,6 +162,44 @@ where
 #[must_use]
 pub fn usage() -> &'static str {
     USAGE
+}
+
+/// Parses the options of the `pair` verb.
+fn parse_pair(args: impl Iterator<Item = String>) -> Result<Command> {
+    let mut code = None;
+    let mut yes = false;
+    let mut timeout = 120u64;
+    let mut name = None;
+
+    let mut args = args.into_iter();
+    while let Some(argument) = args.next() {
+        match argument.as_str() {
+            "--yes" => yes = true,
+            "--timeout" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("--timeout needs a value"))?;
+                timeout = value
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("--timeout {value} is not a number"))?;
+            }
+            "--name" => {
+                name = Some(
+                    args.next()
+                        .ok_or_else(|| anyhow::anyhow!("--name needs a value"))?,
+                )
+            }
+            other if other.starts_with("--") => bail!("pair: unknown option {other:?}\n\n{USAGE}"),
+            other => code = Some(other.to_owned()),
+        }
+    }
+
+    Ok(Command::Pair {
+        code,
+        yes,
+        timeout,
+        name,
+    })
 }
 
 /// Parses the options of the `run` verb.

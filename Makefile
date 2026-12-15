@@ -11,7 +11,7 @@ CARGO_FLAGS ?= --workspace
 TARGET_DIR ?= target
 
 .DEFAULT_GOAL := help
-.PHONY: help fmt fmt-check lint test check build release clean run sizes demo wan-demo share-demo fetch
+.PHONY: help fmt fmt-check lint test check build release clean run sizes demo wan-demo share-demo pair-demo fetch
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -28,6 +28,9 @@ wan-demo: ## Run two nodes with the local network off, over the relay
 
 share-demo: ## Run two nodes and transfer files with SHA-256 validation
 	sh scripts/share-demo.sh
+
+pair-demo: ## Pair two devices over the relay with a shared code
+	sh scripts/pair-demo.sh
 
 fmt: ## Format the workspace
 	$(CARGO) fmt --all

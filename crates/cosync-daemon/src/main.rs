@@ -5,6 +5,7 @@
 //! the macOS menu bar app can reuse the exact same core.
 
 mod cli;
+mod pair;
 mod run;
 
 use std::process::ExitCode;
@@ -40,6 +41,20 @@ async fn run() -> Result<()> {
         Command::Trust { args } => cmd_trust(&args)?,
         Command::Send { target, path } => cmd_send(&target, &path).await?,
         Command::Frame { args } => cmd_frame(&args)?,
+        Command::Pair {
+            code,
+            yes,
+            timeout,
+            name,
+        } => {
+            pair::run(pair::Options {
+                code,
+                yes,
+                timeout,
+                name: name.unwrap_or_else(host_name),
+            })
+            .await?;
+        }
         Command::Run {
             name,
             port,

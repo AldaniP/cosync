@@ -43,6 +43,10 @@ pub enum CryptoError {
     #[error("the session counter is exhausted")]
     CounterExhausted,
 
+    /// The hello we just read is the one we sent, echoed back by the relay.
+    #[error("the hello is our own")]
+    OwnHello,
+
     /// A stored identity or trust record is malformed.
     #[error("malformed stored data: {0}")]
     MalformedStoredData(String),
