@@ -34,6 +34,7 @@ class MainActivity : AppCompatActivity() {
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private var statusView: TextView? = null
+    private var deviceIdView: TextView? = null
     private var deviceList: LinearLayout? = null
     private var pairingDialog: AlertDialog? = null
 
@@ -84,6 +85,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         val txtDeviceId = findViewById<TextView>(R.id.txtDeviceId)
+        deviceIdView = txtDeviceId
         statusView = findViewById(R.id.txtStatus)
         deviceList = findViewById(R.id.deviceList)
         val btnSendClipboard = findViewById<Button>(R.id.btnSendClipboard)
@@ -255,6 +257,13 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showStatus() {
         val state = CoSyncStatus.state
+
+        // The node starts in the background, so the identifier is often not
+        // ready when the screen opens. It is picked up as soon as it is.
+        val deviceId = CoSyncNative.nativeGetDeviceId()
+        if (deviceId.isNotEmpty() && deviceIdView?.text != deviceId) {
+            deviceIdView?.text = deviceId
+        }
         statusView?.text = buildString {
             append(state.text)
             if (state.peers.isNotEmpty()) {

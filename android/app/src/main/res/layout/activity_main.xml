@@ -61,7 +61,7 @@
                 android:layout_height="wrap_content"
                 android:letterSpacing="0.1"
                 android:text="STATUS"
-                android:textColor="@color/primary_dark"
+                android:textColor="@color/status_text"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
@@ -71,7 +71,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:text="Starting node..."
-                android:textColor="@color/primary_dark"
+                android:textColor="@color/status_text"
                 android:textSize="15sp" />
         </LinearLayout>
 
@@ -132,7 +132,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="Send Clipboard" />
+            android:backgroundTint="@color/primary"
+            android:text="Send Clipboard"
+            android:textColor="@android:color/white" />
 
         <!-- This device -->
         <TextView

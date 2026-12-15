@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The dark theme: the same roles, tuned for a dark window. -->
+    <color name="primary">#2DD4BF</color>
+    <color name="primary_dark">#99F6E4</color>
+    <color name="status_bg">#10312D</color>
+    <color name="status_text">#8FE8DF</color>
+    <color name="surface">#1E2322</color>
+    <color name="on_surface">#ECF1EF</color>
+    <color name="muted">#9AA5A0</color>
+    <color name="outline">#333B39</color>
+</resources>
