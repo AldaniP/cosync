@@ -722,6 +722,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn received_files_go_to_the_cosystem_folder() {
+        // The variable overrides the default, so the check is skipped when it
+        // is set.
+        if std::env::var("COSYNC_DOWNLOAD_DIR").is_ok() {
+            return;
+        }
+
+        let dir = default_download_dir();
+        assert!(dir.ends_with("Downloads/cosystem"), "{dir:?}");
+    }
+
+    #[test]
     fn sanitizes_malicious_filenames() {
         assert_eq!(sanitize_filename("../../etc/passwd"), "passwd");
         assert_eq!(

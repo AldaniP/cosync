@@ -16,7 +16,7 @@ authors = ["CoSync contributors"]
 description = "Cross-network device sync: clipboard, file sharing and notifications"
 
 [workspace.dependencies]
-cosync-core = { path = "crates/cosync-core", version = "0.1.0" }
+cosync-core = { path = "crates/cosync-core" }
 
 # Async runtime. Never enable "full": the extra features pull in process/signal/uds
 # support we do not use and inflate the binary and build cache.
