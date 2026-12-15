@@ -22,6 +22,14 @@ cp "${RELEASE_BIN}" "${MACOS_DIR}/cosync-macos"
 chmod +x "${MACOS_DIR}/cosync-macos"
 cp "${ROOT_DIR}/crates/cosync-macos/Info.plist" "${CONTENTS_DIR}/Info.plist"
 
+# The version in the plist follows the workspace version, so the bundle, the
+# binary and the update check all name the same release.
+VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "${ROOT_DIR}/Cargo.toml" | head -n 1)
+if [ -n "${VERSION}" ]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${CONTENTS_DIR}/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${VERSION}" "${CONTENTS_DIR}/Info.plist"
+fi
+
 # The icon. Info.plist names it (CFBundleIconFile = AppIcon), so the bundle is
 # incomplete without it.
 if [ -f "${ROOT_DIR}/crates/cosync-macos/Resources/AppIcon.icns" ]; then
