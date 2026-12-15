@@ -113,7 +113,7 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
         .await;
     });
 
-    let mut peers = Vec::new();
+    let mut devices: Vec<cosync_core::node::DeviceEntry> = Vec::new();
     let mut pending_pairings: Vec<(String, String)> = Vec::new();
     let mut share_rx_active = true;
     let mut notif_rx_active = true;
@@ -217,12 +217,12 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                     NodeEvent::PeerConnected(peer) => {
                         tracing::info!("connected to {}", peer.name);
                         pending_pairings.retain(|(id, _)| id != &peer.device_id);
-                        peers.retain(|p: &cosync_core::device::PeerDevice| p.device_id != peer.device_id);
-                        peers.push(peer);
                     }
                     NodeEvent::PeerDisconnected { device_id } => {
-                        peers.retain(|peer| peer.device_id != device_id);
                         pending_pairings.retain(|(id, _)| id != &device_id);
+                    }
+                    NodeEvent::DeviceList(list) => {
+                        devices = list;
                     }
                     NodeEvent::PairingNeeded { device_id, code } => {
                         tracing::info!("{device_id} wants to pair, code {code}");
@@ -243,7 +243,7 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                 }
 
                 menu::publish(MenuState {
-                    peers: peers.clone(),
+                    devices: devices.clone(),
                     pending_pairings: pending_pairings.clone(),
                     status: String::new(),
                 });
@@ -285,7 +285,7 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                         } else {
                             pending_pairings.retain(|(id, _)| id != &device_id);
                             menu::publish(MenuState {
-                                peers: peers.clone(),
+                                devices: devices.clone(),
                                 pending_pairings: pending_pairings.clone(),
                                 status: String::new(),
                             });
@@ -296,10 +296,16 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                         let _ = node.reject_pairing(&device_id);
                         pending_pairings.retain(|(id, _)| id != &device_id);
                         menu::publish(MenuState {
-                            peers: peers.clone(),
+                            devices: devices.clone(),
                             pending_pairings: pending_pairings.clone(),
                             status: String::new(),
                         });
+                    }
+                    Action::ForgetDevice(device_id) => {
+                        tracing::info!("forgetting {device_id}");
+                        if let Err(error) = node.forget_device(&device_id) {
+                            tracing::warn!("could not forget {device_id}: {error}");
+                        }
                     }
                     Action::PairWithCode => {
                         tokio::spawn(async move {

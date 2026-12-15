@@ -10,13 +10,24 @@ package com.cosync.android
  * The whole state is one immutable value behind a `@Volatile` field, so the
  * reader always sees a consistent snapshot instead of a half-updated list.
  */
+/** One device as the device list shows it. */
+data class DeviceRow(
+    val deviceId: String,
+    val name: String,
+    val type: String,
+    val connected: Boolean,
+    val paired: Boolean
+)
+
 data class CoSyncState(
     val text: String,
     val peers: List<Pair<String, String>>,
     val pairingDevice: String?,
     val pairingCode: String?,
     /** True when the code comes from a pairing over the relay, not from a LAN link. */
-    val codePairing: Boolean
+    val codePairing: Boolean,
+    /** The devices that are connected or were paired. */
+    val devices: List<DeviceRow>
 )
 
 object CoSyncStatus {
@@ -27,7 +38,8 @@ object CoSyncStatus {
         peers = emptyList(),
         pairingDevice = null,
         pairingCode = null,
-        codePairing = false
+        codePairing = false,
+        devices = emptyList()
     )
         private set
 
@@ -85,5 +97,11 @@ object CoSyncStatus {
     @Synchronized
     fun note(message: String) {
         state = state.copy(text = message)
+    }
+
+    /** Replaces the device list. */
+    @Synchronized
+    fun devices(list: List<DeviceRow>) {
+        state = state.copy(devices = list)
     }
 }

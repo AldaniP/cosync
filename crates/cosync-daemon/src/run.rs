@@ -243,7 +243,24 @@ pub async fn run(options: Options) -> Result<()> {
                     NodeEvent::Paired { device_id } => {
                         println!("paired with {device_id}");
                     }
-                    NodeEvent::UnhandledPacket {
+                    NodeEvent::DeviceList(devices) => {
+                if devices.is_empty() {
+                    println!("devices: none yet");
+                } else {
+                    println!("devices:");
+                    for device in devices {
+                        let state = if device.connected {
+                            "connected"
+                        } else if device.paired {
+                            "paired, not connected"
+                        } else {
+                            "unpaired"
+                        };
+                        println!("  {}  {}  [{}]", device.device_id, device.name, state);
+                    }
+                }
+            }
+            NodeEvent::UnhandledPacket {
                         device_id,
                         packet_type,
                     } => {

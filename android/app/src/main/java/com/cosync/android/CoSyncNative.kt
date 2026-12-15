@@ -43,6 +43,7 @@ object CoSyncNative {
      * - "NOTIFICATION_POSTED|<deviceId>|<id>|<pkg>|<app>|<title>|<text>|<timestamp>|<canReply>|<convTitle>"
      * - "NOTIFICATION_DISMISSED|<deviceId>|<id>"
      * - "NOTIFICATION_REPLY|<deviceId>|<id>|<text>"
+     * - "DEVICES|<count>|<id>|<hexName>|<type>|<connected>|<paired>..."
      * - "NOTICE|<message>"
      */
     external fun nativePollEvent(): String
@@ -56,6 +57,12 @@ object CoSyncNative {
      * Rejects a pairing request from a peer.
      */
     external fun nativeRejectPairing(deviceId: String): Boolean
+
+    /**
+     * Forgets a device: it is unpinned and disconnected, so it has to be
+     * paired again before it can reconnect.
+     */
+    external fun nativeForgetDevice(deviceId: String): Boolean
 
     /**
      * Sends clipboard text to a specific peer (or all connected peers if deviceId is empty).

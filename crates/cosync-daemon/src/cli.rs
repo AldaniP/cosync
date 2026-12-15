@@ -98,7 +98,7 @@ RUN:
     --port         The TCP port to listen on (default: a free one)
     --accept-first Accept a new peer without asking for a confirmation
     --clipboard    A file to use as the clipboard
-    --download-dir Directory to store received files (default: ~/Downloads/CoSync)
+    --download-dir Directory to store received files (default: ~/Downloads/cosystem)
     --no-lan       Do not use the local network, reach peers through the relay
 
 SEND:

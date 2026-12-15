@@ -692,14 +692,20 @@ pub fn unique_path(dir: &Path, file_name: &str) -> PathBuf {
     dir.join(format!("{stem}_{}", now_millis()))
 }
 
+/// The name of the folder received files are stored in.
+pub const DOWNLOAD_FOLDER: &str = "cosystem";
+
 /// Returns the default download directory for CoSync files.
+///
+/// Everything that arrives lands in `Downloads/cosystem`, so a user always
+/// finds it in the same place.
 #[must_use]
 pub fn default_download_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("COSYNC_DOWNLOAD_DIR") {
         return PathBuf::from(dir);
     }
     if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home).join("Downloads").join("CoSync");
+        return PathBuf::from(home).join("Downloads").join(DOWNLOAD_FOLDER);
     }
     PathBuf::from("downloads")
 }

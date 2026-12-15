@@ -49,10 +49,13 @@ class CoSyncService : Service() {
         const val ACTION_CONFIRM_PAIRING = "com.cosync.android.action.CONFIRM_PAIRING"
         const val ACTION_REJECT_PAIRING = "com.cosync.android.action.REJECT_PAIRING"
         const val ACTION_START_PAIRING = "com.cosync.android.action.START_PAIRING"
+        const val ACTION_FORGET_DEVICE = "com.cosync.android.action.FORGET_DEVICE"
+        const val ACTION_SEND_FILE = "com.cosync.android.action.SEND_FILE"
         const val ACTION_CONFIRM_CODE_PAIRING = "com.cosync.android.action.CONFIRM_CODE_PAIRING"
         const val EXTRA_CLIPBOARD_TEXT = "extra_clipboard_text"
         const val EXTRA_DEVICE_ID = "extra_device_id"
         const val EXTRA_PAIRING_CODE = "extra_pairing_code"
+        const val EXTRA_FILE_PATH = "extra_file_path"
         const val EXTRA_ACCEPT = "extra_accept"
 
         const val TAG = "CoSyncService"
@@ -89,6 +92,21 @@ class CoSyncService : Service() {
             val intent = Intent(context, CoSyncService::class.java).apply {
                 action = ACTION_START_PAIRING
                 putExtra(EXTRA_PAIRING_CODE, code)
+            }
+            startSafely(context, intent)
+        }
+
+        /** Removes a device, so it has to be paired again. */
+        fun forgetDevice(context: Context, deviceId: String) {
+            sendDeviceCommand(context, ACTION_FORGET_DEVICE, deviceId)
+        }
+
+        /** Sends a file to one device. */
+        fun sendFile(context: Context, deviceId: String, path: String) {
+            val intent = Intent(context, CoSyncService::class.java).apply {
+                action = ACTION_SEND_FILE
+                putExtra(EXTRA_DEVICE_ID, deviceId)
+                putExtra(EXTRA_FILE_PATH, path)
             }
             startSafely(context, intent)
         }
@@ -176,6 +194,36 @@ class CoSyncService : Service() {
                         if (ensureNodeStarted().await()) {
                             if (!CoSyncNative.nativeStartPairing(code)) {
                                 CoSyncStatus.note("A pairing is already running")
+                            }
+                        }
+                    }
+                }
+                return START_STICKY
+            }
+            ACTION_FORGET_DEVICE -> {
+                startInForeground()
+                val deviceId = intent.getStringExtra(EXTRA_DEVICE_ID) ?: ""
+                if (deviceId.isNotEmpty()) {
+                    serviceScope.launch {
+                        if (ensureNodeStarted().await()) {
+                            CoSyncNative.nativeForgetDevice(deviceId)
+                        }
+                    }
+                }
+                return START_STICKY
+            }
+            ACTION_SEND_FILE -> {
+                startInForeground()
+                val deviceId = intent.getStringExtra(EXTRA_DEVICE_ID) ?: ""
+                val path = intent.getStringExtra(EXTRA_FILE_PATH) ?: ""
+                if (deviceId.isNotEmpty() && path.isNotEmpty()) {
+                    serviceScope.launch {
+                        if (ensureNodeStarted().await()) {
+                            val id = CoSyncNative.nativeSendFile(deviceId, path)
+                            if (id.isEmpty()) {
+                                showToastNotification("Send failed", "The file could not be sent")
+                            } else {
+                                showToastNotification("Sending file", "Transfer started")
                             }
                         }
                     }
@@ -288,6 +336,21 @@ class CoSyncService : Service() {
                 CoSyncStatus.peerDisconnected(parts.getOrNull(1) ?: "")
                 updateNotification("Waiting for devices...")
             }
+            "DEVICES" -> {
+                val count = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                val devices = ArrayList<DeviceRow>(count)
+                var index = 2
+                repeat(count) {
+                    val id = parts.getOrNull(index) ?: return
+                    val name = hexToString(parts.getOrNull(index + 1) ?: "")
+                    val type = parts.getOrNull(index + 2) ?: "unknown"
+                    val connected = parts.getOrNull(index + 3) == "1"
+                    val paired = parts.getOrNull(index + 4) == "1"
+                    devices.add(DeviceRow(id, name, type, connected, paired))
+                    index += 5
+                }
+                CoSyncStatus.devices(devices)
+            }
             "PAIRING_READY" -> {
                 val sas = parts.getOrNull(1) ?: return
                 val name = parts.getOrNull(2) ?: "Device"
@@ -354,8 +417,106 @@ class CoSyncService : Service() {
                 }
             }
             "file" -> {
-                showToastNotification("File Received", "$name ($payload)")
+                // The core writes into the app's private storage, because a
+                // modern Android app may not write to the public Downloads
+                // folder directly. The file is copied there through
+                // MediaStore, into Downloads/cosystem.
+                serviceScope.launch(Dispatchers.IO) {
+                    val source = File(payload)
+                    val saved = saveToPublicDownloads(source, name)
+                    if (saved != null) {
+                        showToastNotification("File Received", "$name saved to Download/cosystem")
+                    } else {
+                        showToastNotification("File Received", "$name could not be saved")
+                    }
+                }
             }
+        }
+    }
+
+    /**
+     * Copies a received file into the public Downloads/cosystem folder.
+     *
+     * MediaStore is used on Android 10 and later, where an app may not write
+     * to the public Downloads folder directly. Older versions write the file
+     * itself.
+     */
+    private fun saveToPublicDownloads(source: File, displayName: String): String? {
+        if (!source.exists()) {
+            return null
+        }
+
+        val folder = "cosystem"
+        val mime = mimeTypeOf(displayName)
+
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(
+                        android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                        Environment.DIRECTORY_DOWNLOADS + "/" + folder
+                    )
+                }
+
+                val uri = contentResolver.insert(
+                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    values
+                ) ?: return null
+
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    source.inputStream().use { input -> input.copyTo(out) }
+                } ?: return null
+
+                source.delete()
+                "Download/$folder/$displayName"
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    folder
+                ).apply { mkdirs() }
+
+                val destination = File(dir, displayName)
+                source.copyTo(destination, overwrite = true)
+                source.delete()
+                destination.absolutePath
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "could not save $displayName", e)
+            null
+        }
+    }
+
+    /** The MIME type for a file name. */
+    private fun mimeTypeOf(name: String): String {
+        return when (name.substringAfterLast('.', "").lowercase()) {
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "heic" -> "image/heic"
+            "mp4" -> "video/mp4"
+            "pdf" -> "application/pdf"
+            "txt", "md" -> "text/plain"
+            "json" -> "application/json"
+            "zip" -> "application/zip"
+            else -> "application/octet-stream"
+        }
+    }
+
+    /** Decodes the hex encoded device name. */
+    private fun hexToString(hex: String): String {
+        if (hex.length % 2 != 0) return hex
+        return try {
+            val bytes = ByteArray(hex.length / 2)
+            for (i in bytes.indices) {
+                bytes[i] = hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+            }
+            String(bytes, Charsets.UTF_8)
+        } catch (_: NumberFormatException) {
+            hex
         }
     }
 

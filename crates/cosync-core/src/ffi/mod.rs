@@ -415,6 +415,28 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePollEvent<'cal
                         NodeEvent::Notice(notice) => {
                             format!("NOTICE|{notice}")
                         }
+                        NodeEvent::DeviceList(devices) => {
+                            // The name is hex encoded: it is user supplied and
+                            // may contain the delimiter.
+                            let mut line = format!("DEVICES|{}", devices.len());
+                            for device in &devices {
+                                let name: String = device
+                                    .name
+                                    .as_bytes()
+                                    .iter()
+                                    .map(|b| format!("{b:02x}"))
+                                    .collect();
+                                line.push_str(&format!(
+                                    "|{}|{}|{}|{}|{}",
+                                    device.device_id,
+                                    name,
+                                    device.device_type.as_str(),
+                                    if device.connected { 1 } else { 0 },
+                                    if device.paired { 1 } else { 0 },
+                                ));
+                            }
+                            line
+                        }
                         _ => String::new(),
                     };
                     if !msg.is_empty() {
@@ -531,6 +553,36 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeConfirmPairing
             }
 
             Ok(JNI_FALSE)
+        },
+    );
+
+    outcome.resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Forgets a device: it is unpinned and disconnected, so it has to be paired
+/// again before it can reconnect.
+#[no_mangle]
+pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeForgetDevice<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    j_device_id: JString<'caller>,
+) -> jboolean {
+    let outcome = unowned_env.with_env(
+        |_env| -> std::result::Result<jboolean, jni::errors::Error> {
+            let device_id = j_device_id.to_string();
+
+            let Some(state) = NODE_STATE.get() else {
+                return Ok(JNI_FALSE);
+            };
+
+            let Ok(lock) = state.node.lock() else {
+                return Ok(JNI_FALSE);
+            };
+
+            match lock.as_ref() {
+                Some(node) if node.forget_device(&device_id).is_ok() => Ok(JNI_TRUE),
+                _ => Ok(JNI_FALSE),
+            }
         },
     );
 

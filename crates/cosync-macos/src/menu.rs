@@ -19,7 +19,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{MainThreadMarker, NSString, NSTimer};
 
-use cosync_core::device::PeerDevice;
+use cosync_core::node::DeviceEntry;
 
 /// What the user asked for by clicking a menu item.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +32,8 @@ pub enum Action {
     ConfirmPairing(String),
     /// Reject pairing with a device.
     RejectPairing(String),
+    /// Remove a device, so it has to be paired again.
+    ForgetDevice(String),
     /// Check for application updates.
     CheckForUpdates,
     /// Pair with a device by typing a code.
@@ -51,14 +53,23 @@ const PAIR_TAG: isize = -3;
 /// The tag of the menu item that shows a code.
 const PAIR_SHOW_TAG: isize = -4;
 
+/// The first tag of the per-device items. Each device gets ten numbers.
+const DEVICE_TAG_BASE: isize = 10000;
+/// The offset of "send clipboard" inside a device's range.
+const DEVICE_COPY: isize = 0;
+/// The offset of "send file" inside a device's range.
+const DEVICE_FILE: isize = 1;
+/// The offset of "forget device" inside a device's range.
+const DEVICE_FORGET: isize = 2;
+
 /// Set when the user asked the application to stop.
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 /// The state the menu shows.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct MenuState {
-    /// The devices that are reachable.
-    pub peers: Vec<PeerDevice>,
+    /// The devices that are connected or were paired.
+    pub devices: Vec<DeviceEntry>,
     /// Pending pairing requests: (device_id, code).
     pub pending_pairings: Vec<(String, String)>,
     /// The device whose clipboard is shown in the menu title, if any.
@@ -152,6 +163,25 @@ define_class!(
                 Action::PairWithCode
             } else if tag == PAIR_SHOW_TAG {
                 Action::ShowPairingCode
+            } else if (DEVICE_TAG_BASE..DEVICE_TAG_BASE + 10000).contains(&tag) {
+                let offset = tag - DEVICE_TAG_BASE;
+                let index = offset / 10;
+                let what = offset % 10;
+
+                let devices = current().devices;
+                let Some(device) = usize::try_from(index)
+                    .ok()
+                    .and_then(|index| devices.get(index))
+                else {
+                    return;
+                };
+
+                match what {
+                    DEVICE_COPY => Action::CopyTo(device.device_id.clone()),
+                    DEVICE_FILE => Action::SendFileTo(device.device_id.clone()),
+                    DEVICE_FORGET => Action::ForgetDevice(device.device_id.clone()),
+                    _ => return,
+                }
             } else if (3000..4000).contains(&tag) {
                 let index = (tag - 3000) as usize;
                 let pairings = shared()
@@ -324,7 +354,11 @@ fn rebuild() {
     menu.removeAllItems();
 
     if let Ok(mut displayed) = shared().displayed_peers.lock() {
-        *displayed = state.peers.iter().map(|p| p.device_id.clone()).collect();
+        *displayed = state
+            .devices
+            .iter()
+            .map(|device| device.device_id.clone())
+            .collect();
     }
     if let Ok(mut pairings) = shared().displayed_pairings.lock() {
         *pairings = state
@@ -361,18 +395,53 @@ fn rebuild() {
         menu.addItem(&NSMenuItem::separatorItem(mtm));
     }
 
-    if state.peers.is_empty() {
-        menu.addItem(&disabled_item(mtm, "No devices connected"));
+    if state.devices.is_empty() {
+        menu.addItem(&disabled_item(mtm, "No devices yet"));
     } else {
-        menu.addItem(&disabled_item(mtm, "Connected Devices:"));
-        for (index, peer) in state.peers.iter().enumerate() {
-            let copy_title = format!("Copy Clipboard to {}", peer.name);
-            menu.addItem(&action_item(mtm, &copy_title, index as isize));
-            let send_title = format!("Send File to {}...", peer.name);
-            menu.addItem(&action_item(mtm, &send_title, 1000 + index as isize));
-            if index + 1 < state.peers.len() {
-                menu.addItem(&NSMenuItem::separatorItem(mtm));
+        menu.addItem(&disabled_item(mtm, "Devices:"));
+
+        for (index, device) in state.devices.iter().enumerate() {
+            let base = DEVICE_TAG_BASE + index as isize * 10;
+
+            let marker = if device.connected {
+                "\u{25cf}"
+            } else {
+                "\u{25cb}"
+            };
+            let detail = if device.connected {
+                "connected"
+            } else if device.paired {
+                "not connected"
+            } else {
+                "unpaired"
+            };
+
+            let title = format!("{marker} {} ({detail})", device.name);
+            let item = unsafe {
+                NSMenuItem::initWithTitle_action_keyEquivalent(
+                    NSMenuItem::alloc(mtm),
+                    &NSString::from_str(&title),
+                    None,
+                    &NSString::from_str(""),
+                )
+            };
+
+            let submenu = NSMenu::new(mtm);
+
+            if device.connected {
+                submenu.addItem(&action_item(mtm, "Send Clipboard", base + DEVICE_COPY));
+                submenu.addItem(&action_item(mtm, "Send File...", base + DEVICE_FILE));
+                submenu.addItem(&NSMenuItem::separatorItem(mtm));
             }
+
+            submenu.addItem(&action_item(
+                mtm,
+                "Forget Device (pair again)",
+                base + DEVICE_FORGET,
+            ));
+
+            item.setSubmenu(Some(&submenu));
+            menu.addItem(&item);
         }
     }
 
@@ -392,11 +461,13 @@ fn signature_of(state: &MenuState) -> String {
         signature.push(':');
         signature.push_str(code);
     }
-    for peer in &state.peers {
+    for device in &state.devices {
         signature.push('\n');
-        signature.push_str(&peer.device_id);
+        signature.push_str(&device.device_id);
         signature.push('|');
-        signature.push_str(&peer.name);
+        signature.push_str(&device.name);
+        signature.push('|');
+        signature.push_str(if device.connected { "up" } else { "down" });
     }
     signature
 }

@@ -7,14 +7,18 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,7 +34,33 @@ class MainActivity : AppCompatActivity() {
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private var statusView: TextView? = null
+    private var deviceList: LinearLayout? = null
     private var pairingDialog: AlertDialog? = null
+
+    /** The device the file picker is opening a file for. */
+    private var pendingFileDevice: String? = null
+
+    /** What the device list was last drawn from, so it is not rebuilt every second. */
+    private var lastDeviceSignature: String? = null
+
+    /** The file picker of the "Send File" buttons. */
+    private val openFileForDevice =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val deviceId = pendingFileDevice
+            pendingFileDevice = null
+
+            if (uri == null || deviceId == null) {
+                return@registerForActivityResult
+            }
+
+            val path = copyToCache(uri)
+            if (path == null) {
+                Toast.makeText(this, "Could not read the file", Toast.LENGTH_SHORT).show()
+            } else {
+                CoSyncService.sendFile(this, deviceId, path)
+                Toast.makeText(this, "Sending file...", Toast.LENGTH_SHORT).show()
+            }
+        }
 
     /** Keeps the status block in step with the service while the screen is visible. */
     private val refreshStatus = object : Runnable {
@@ -55,6 +85,7 @@ class MainActivity : AppCompatActivity() {
 
         val txtDeviceId = findViewById<TextView>(R.id.txtDeviceId)
         statusView = findViewById(R.id.txtStatus)
+        deviceList = findViewById(R.id.deviceList)
         val btnSendClipboard = findViewById<Button>(R.id.btnSendClipboard)
         val btnPairCode = findViewById<Button>(R.id.btnPairCode)
         val btnShowPairCode = findViewById<Button>(R.id.btnShowPairCode)
@@ -239,6 +270,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        renderDevices(state.devices)
+
         val device = state.pairingDevice
         val code = state.pairingCode
 
@@ -284,6 +317,107 @@ class MainActivity : AppCompatActivity() {
                 .setOnDismissListener { pairingDialog = null }
                 .show()
         }
+    }
+
+    /**
+     * Draws the device list.
+     *
+     * The rows are only rebuilt when the list actually changed, because
+     * [showStatus] runs once a second.
+     */
+    private fun renderDevices(devices: List<DeviceRow>) {
+        val container = deviceList ?: return
+
+        val signature = devices.joinToString(";") {
+            "${it.deviceId}:${it.name}:${it.connected}:${it.paired}"
+        }
+        if (signature == lastDeviceSignature) {
+            return
+        }
+        lastDeviceSignature = signature
+
+        container.removeAllViews()
+
+        if (devices.isEmpty()) {
+            val empty = TextView(this).apply {
+                text = "No devices yet. Pair one below."
+                setTextColor(android.graphics.Color.parseColor("#667069"))
+                textSize = 13f
+                setPadding(0, 8, 0, 8)
+            }
+            container.addView(empty)
+            return
+        }
+
+        for (device in devices) {
+            val row = layoutInflater.inflate(R.layout.item_device, container, false)
+
+            row.findViewById<TextView>(R.id.deviceName).text = device.name
+            row.findViewById<TextView>(R.id.deviceState).text = when {
+                device.connected -> "connected"
+                device.paired -> "offline"
+                else -> "unpaired"
+            }
+
+            val send = row.findViewById<Button>(R.id.btnSendFile)
+            send.isEnabled = device.connected
+            send.visibility = if (device.connected) View.VISIBLE else View.GONE
+            send.setOnClickListener {
+                pendingFileDevice = device.deviceId
+                openFileForDevice.launch(arrayOf("*/*"))
+            }
+
+            row.findViewById<Button>(R.id.btnForget).setOnClickListener {
+                AlertDialog.Builder(this)
+                    .setTitle("Forget ${device.name}?")
+                    .setMessage(
+                        "The device is removed and disconnected.\n\n" +
+                            "It has to be paired again before it can reconnect."
+                    )
+                    .setPositiveButton("Forget") { _, _ ->
+                        CoSyncService.forgetDevice(this, device.deviceId)
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+
+            container.addView(row)
+        }
+    }
+
+    /**
+     * Copies a picked document into the cache, so the native side can read it
+     * as a plain file.
+     */
+    private fun copyToCache(uri: Uri): String? {
+        return try {
+            val name = displayName(uri)
+            val destination = File(cacheDir, name)
+
+            contentResolver.openInputStream(uri)?.use { input ->
+                destination.outputStream().use { output -> input.copyTo(output) }
+            } ?: return null
+
+            destination.absolutePath
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** The name the picker shows for a document. */
+    private fun displayName(uri: Uri): String {
+        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) {
+                    val name = cursor.getString(index)
+                    if (!name.isNullOrEmpty()) {
+                        return name
+                    }
+                }
+            }
+        }
+        return uri.lastPathSegment ?: "shared_file"
     }
 
     private fun startUpdateDownload(

@@ -8,110 +8,168 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="24dp">
+        android:padding="20dp">
 
-        <TextView
-            android:layout_width="wrap_content"
+        <!-- Header -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="CoSync"
-            android:textSize="28sp"
-            android:textStyle="bold" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
+            <ImageView
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:contentDescription="@string/app_name"
+                android:src="@mipmap/ic_launcher" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="14dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/app_name"
+                    android:textColor="@color/on_surface"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Cross-network sync"
+                    android:textColor="@color/muted"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Status -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:background="@drawable/bg_status"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:letterSpacing="0.1"
+                android:text="STATUS"
+                android:textColor="@color/primary_dark"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/txtStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Starting node..."
+                android:textColor="@color/primary_dark"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <!-- Devices -->
         <TextView
-            android:layout_width="wrap_content"
+            style="@style/SectionLabel"
+            android:text="DEVICES" />
+
+        <LinearLayout
+            android:id="@+id/deviceList"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Cross-network device synchronization"
-            android:textColor="#666666" />
+            android:orientation="vertical" />
 
-        <!-- The connection state, kept in step with the background service. -->
+        <!-- Pairing -->
         <TextView
-            android:id="@+id/txtStatus"
+            style="@style/SectionLabel"
+            android:text="PAIR A DEVICE" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnShowPairCode"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:backgroundTint="@color/primary"
+                android:text="Show Code"
+                android:textColor="@android:color/white" />
+
+            <Button
+                android:id="@+id/btnPairCode"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/primary"
+                android:text="Enter Code"
+                android:textColor="@android:color/white" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="The two devices do not have to be on the same network."
+            android:textColor="@color/muted"
+            android:textSize="12sp" />
+
+        <!-- Clipboard -->
+        <Button
+            android:id="@+id/btnSendClipboard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:background="#E6F4F1"
-            android:padding="12dp"
-            android:text="Starting node..."
-            android:textColor="#0A6B60"
-            android:textSize="14sp" />
+            android:text="Send Clipboard" />
 
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginVertical="24dp"
-            android:background="#CCCCCC" />
-
+        <!-- This device -->
         <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Device ID:"
-            android:textStyle="bold" />
+            style="@style/SectionLabel"
+            android:text="THIS DEVICE" />
 
         <TextView
             android:id="@+id/txtDeviceId"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:background="#EEEEEE"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_device"
             android:fontFamily="monospace"
             android:padding="12dp"
             android:text="Loading..."
+            android:textColor="@color/on_surface"
             android:textSize="12sp" />
 
         <Button
             android:id="@+id/btnRefresh"
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:text="Refresh State" />
 
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginVertical="24dp"
-            android:background="#CCCCCC" />
-
-        <Button
-            android:id="@+id/btnSendClipboard"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Send Clipboard to Devices" />
-
-        <Button
-            android:id="@+id/btnShowPairCode"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Show Pairing Code" />
-
-        <Button
-            android:id="@+id/btnPairCode"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Enter Pairing Code" />
-
+        <!-- Update -->
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="Tip: You can also add the 'Send Clipboard' Quick Settings tile or use Android's Share menu to send files/links to your Mac."
-            android:textColor="#888888"
-            android:textSize="13sp" />
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginVertical="24dp"
-            android:background="#CCCCCC" />
+            style="@style/SectionLabel"
+            android:text="UPDATE" />
 
         <TextView
             android:id="@+id/txtAppVersion"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
             android:text="Version: 0.1.0"
-            android:textColor="#555555"
+            android:textColor="@color/muted"
             android:textSize="13sp" />
 
         <Button
@@ -134,9 +192,17 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:textColor="#666666"
+            android:textColor="@color/muted"
             android:textSize="12sp"
             android:visibility="gone" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="Tip: add the 'Send to CoSync' Quick Settings tile, or share a file or link from any app."
+            android:textColor="@color/muted"
+            android:textSize="12sp" />
 
     </LinearLayout>
 </ScrollView>

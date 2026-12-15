@@ -103,6 +103,38 @@ impl Default for NodeConfig {
     }
 }
 
+/// A device the app knows about.
+///
+/// The list holds both the devices that are reachable right now and the ones
+/// that were paired before and are simply not around, which is what the
+/// device management screen shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceEntry {
+    /// The device identifier.
+    pub device_id: String,
+    /// The display name.
+    pub name: String,
+    /// The kind of device.
+    pub device_type: DeviceType,
+    /// Whether it is reachable right now.
+    pub connected: bool,
+    /// Whether it is paired, i.e. in the trust store.
+    pub paired: bool,
+}
+
+impl DeviceEntry {
+    /// A short label, with the connection state.
+    #[must_use]
+    pub fn label(&self) -> String {
+        let marker = if self.connected {
+            "\u{25cf}"
+        } else {
+            "\u{25cb}"
+        };
+        format!("{marker} {}", self.name)
+    }
+}
+
 /// Something the user interface should know about.
 #[derive(Debug, Clone)]
 pub enum NodeEvent {
@@ -134,6 +166,9 @@ pub enum NodeEvent {
     },
     /// Something worth telling the user about.
     Notice(String),
+    /// The devices that are connected or were paired, sent when the list
+    /// changes.
+    DeviceList(Vec<DeviceEntry>),
 }
 
 /// What the user interface asks the node to do.
@@ -154,6 +189,14 @@ pub enum NodeCommand {
     /// The user rejected the pairing.
     RejectPairing {
         /// The peer to reject.
+        device_id: String,
+    },
+    /// Forget a device.
+    ///
+    /// It is removed from the trust store and disconnected, so it has to be
+    /// paired again before it can talk to us.
+    ForgetDevice {
+        /// The device to forget.
         device_id: String,
     },
     /// The node should stop.
@@ -305,6 +348,22 @@ impl Node {
     pub fn confirm_pairing(&self, device_id: &str) -> Result<()> {
         self.commands
             .send(NodeCommand::ConfirmPairing {
+                device_id: device_id.to_owned(),
+            })
+            .map_err(|_| TransportError::Unexpected("the node has stopped".to_owned()))
+    }
+
+    /// Forgets a device.
+    ///
+    /// It is removed from the trust store and disconnected, so it has to be
+    /// paired again before it can talk to us.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the node has stopped.
+    pub fn forget_device(&self, device_id: &str) -> Result<()> {
+        self.commands
+            .send(NodeCommand::ForgetDevice {
                 device_id: device_id.to_owned(),
             })
             .map_err(|_| TransportError::Unexpected("the node has stopped".to_owned()))
@@ -669,6 +728,7 @@ async fn run(
     let mut next_ping = Instant::now() + PING_INTERVAL;
     let mut next_hello = Instant::now() + WAN_HELLO_INTERVAL;
     let mut next_reload = Instant::now() + TRUST_RELOAD_INTERVAL;
+    let mut last_devices: Vec<DeviceEntry> = Vec::new();
 
     loop {
         tokio::select! {
@@ -703,6 +763,24 @@ async fn run(
                         pending.remove(&device_id);
                         let _ = events_tx.send(NodeEvent::Notice(format!(
                             "the pairing with {device_id} was rejected"
+                        )));
+                    }
+                    NodeCommand::ForgetDevice { device_id } => {
+                        if trust.unpin(&device_id) {
+                            let _ = trust.save(&trust_path);
+                        }
+                        // Dropping the link closes the connection. The relay
+                        // session is dropped as well, so a message from the
+                        // old peer cannot bring it back.
+                        links.remove(&device_id);
+                        wan_sessions.remove(&device_id);
+                        known.retain(|peer| peer.device_id != device_id);
+                        set_peers(&peers, &known);
+                        let _ = events_tx.send(NodeEvent::PeerDisconnected {
+                            device_id: device_id.clone(),
+                        });
+                        let _ = events_tx.send(NodeEvent::Notice(format!(
+                            "{device_id} was removed, pair it again to reconnect"
                         )));
                     }
                     NodeCommand::Shutdown => break,
@@ -977,6 +1055,16 @@ async fn run(
                 // alive. The hello is published a few times a second, which
                 // is enough to find a peer within a moment without being a
                 // burden on the broker.
+                // The device list is rebuilt every tick and published when it
+                // changed. That covers pairing, forgetting, connecting,
+                // disconnecting and a trust store edited by another process, all
+                // with one mechanism.
+                let devices = device_entries(&trust, &known);
+                if devices != last_devices {
+                    last_devices = devices.clone();
+                    let _ = events_tx.send(NodeEvent::DeviceList(devices));
+                }
+
                 // A pairing may have happened in another process.
                 if Instant::now() >= next_reload {
                     next_reload = Instant::now() + TRUST_RELOAD_INTERVAL;
@@ -1346,6 +1434,44 @@ fn pin_peer(trust: &mut TrustStore, trust_path: &Path, peer: &PeerDevice) -> Res
     });
     trust.save(trust_path)?;
     Ok(())
+}
+
+/// Builds the list of devices for the user interface.
+///
+/// Every paired device is listed, connected or not, plus any device that is
+/// connected without being paired (which is the state during pairing).
+fn device_entries(trust: &TrustStore, known: &[PeerDevice]) -> Vec<DeviceEntry> {
+    let mut entries: Vec<DeviceEntry> = trust
+        .iter()
+        .map(|peer| DeviceEntry {
+            device_id: peer.device_id.clone(),
+            name: peer.name.clone(),
+            device_type: peer.device_type,
+            connected: known.iter().any(|k| k.device_id == peer.device_id),
+            paired: true,
+        })
+        .collect();
+
+    for peer in known {
+        if entries.iter().any(|e| e.device_id == peer.device_id) {
+            continue;
+        }
+        entries.push(DeviceEntry {
+            device_id: peer.device_id.clone(),
+            name: peer.name.clone(),
+            device_type: peer.device_type,
+            connected: true,
+            paired: trust.is_trusted(&peer.device_id),
+        });
+    }
+
+    // The reachable devices come first, then by name.
+    entries.sort_by(|a, b| {
+        b.connected
+            .cmp(&a.connected)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    entries
 }
 
 /// Publishes the peer list for the user interface.
