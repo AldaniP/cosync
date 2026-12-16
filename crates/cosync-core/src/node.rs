@@ -479,6 +479,7 @@ async fn send_to(
     match peer.scope() {
         Scope::Local => {
             if let Some(writer) = peer.lan.as_mut() {
+                tracing::debug!("sending {} over the local link", packet.ptype());
                 return writer.send(packet).await;
             }
         }
@@ -486,6 +487,7 @@ async fn send_to(
     }
 
     if peer.wan {
+        tracing::debug!("sending {} over the relay", packet.ptype());
         let Some(handle) = wan_sessions.get_mut(device_id) else {
             return Err(TransportError::Unexpected(
                 "the relay session is missing".to_owned(),
@@ -499,6 +501,7 @@ async fn send_to(
 
     // The relay is not up yet, but there is a direct connection.
     if let Some(writer) = peer.lan.as_mut() {
+        tracing::debug!("sending {} over the fallback local link", packet.ptype());
         return writer.send(packet).await;
     }
 
@@ -799,6 +802,11 @@ async fn run(
             Some(command) = plugin_rx.recv() => {
                 match command {
                     PluginCommand::Send { device_id, packet } => {
+                        tracing::debug!(
+                            "plugin send: {} plugin={:?} to {device_id}",
+                            packet.ptype(),
+                            packet.plugin_type()
+                        );
                         if let Err(error) =
                             send_to(&mut links, &mut wan_sessions, &device_id, &packet).await
                         {
