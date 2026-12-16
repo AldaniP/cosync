@@ -44,6 +44,11 @@ const ANNOUNCE_INTERVAL: Duration = Duration::from_secs(3);
 /// How often a keepalive is sent.
 const PING_INTERVAL: Duration = Duration::from_secs(5);
 
+/// How long a peer may stay silent before its links are dropped.
+///
+/// Five keepalives: a peer that misses all of them is not merely idle.
+const SILENT_AFTER: Duration = Duration::from_secs(25);
+
 /// How often the plugins are asked whether something changed locally.
 const POLL_INTERVAL: Duration = Duration::from_millis(400);
 
@@ -411,12 +416,23 @@ struct PendingLink {
 /// A peer can be reachable both ways at the same time: directly over the
 /// local network, and through the relay. Both are kept, and the link selector
 /// decides which one to use.
-#[derive(Default)]
 struct PeerLinks {
     /// The direct connection, when both devices are on the same network.
     lan: Option<LinkWriter>,
     /// Whether the relay session is up.
     wan: bool,
+    /// When something was last heard from the peer.
+    last_seen: Instant,
+}
+
+impl Default for PeerLinks {
+    fn default() -> Self {
+        Self {
+            lan: None,
+            wan: false,
+            last_seen: Instant::now(),
+        }
+    }
 }
 
 impl PeerLinks {
@@ -437,6 +453,54 @@ impl PeerLinks {
     fn is_reachable(&self) -> bool {
         self.lan.is_some() || self.wan
     }
+}
+
+/// The answer to a ping, or `None` when the packet is not a ping that wants
+/// one.
+///
+/// Without an answer a peer that has nothing to say stays silent, and the
+/// other side cannot tell a quiet peer from a dead link. The answer is a ping
+/// with `ack` set, which is never answered itself, so the two cannot ping-pong.
+fn ping_reply(packet: &Packet) -> Option<Packet> {
+    if packet.ptype() != PacketType::Ping || packet.body().get_bool("ack").is_some() {
+        return None;
+    }
+
+    let mut reply = Packet::new(PacketType::Ping);
+    reply.body_mut().insert_bool("ack", true);
+    if let Some(at) = packet.body().get_u64("at") {
+        reply.body_mut().insert_u64("at", at);
+    }
+    Some(reply)
+}
+
+/// Drops the links that have been silent for too long.
+///
+/// A link that looks connected but carries nothing is worse than no link:
+/// the device stays in the list and every send goes nowhere. When a peer has
+/// not been heard from for a few keepalives, its link and its relay session
+/// are dropped, so discovery and the relay can build them again.
+///
+/// Returns the devices that were dropped.
+fn expire_silent_links(
+    links: &mut HashMap<String, PeerLinks>,
+    wan_sessions: &mut HashMap<String, WanHandle>,
+    now: Instant,
+) -> Vec<String> {
+    let mut dropped = Vec::new();
+
+    links.retain(|device_id, peer| {
+        if now.saturating_duration_since(peer.last_seen) <= SILENT_AFTER {
+            return true;
+        }
+
+        tracing::debug!("{device_id} went silent, dropping its links");
+        wan_sessions.remove(device_id);
+        dropped.push(device_id.clone());
+        false
+    });
+
+    dropped
 }
 
 /// A relay session and the publisher it uses.
@@ -922,6 +986,18 @@ async fn run(
                             packet.plugin_type()
                         );
 
+                        // Anything from the peer proves the link is alive.
+                        if let Some(peer) = links.get_mut(&device_id) {
+                            peer.last_seen = Instant::now();
+                        }
+
+                        // A keepalive is answered, so the sender hears from
+                        // us as well, and a quiet peer never looks dead.
+                        if let Some(reply) = ping_reply(&packet) {
+                            let _ = send_to(&mut links, &mut wan_sessions, &device_id, &reply).await;
+                            continue;
+                        }
+
                         if !links.contains_key(&device_id) {
                             // The peer has not been confirmed yet.
                             continue;
@@ -1218,6 +1294,19 @@ async fn run(
                         &identity,
                         &registry,
                     );
+                }
+
+                // Drop the peers that stopped answering.
+                let dropped = expire_silent_links(&mut links, &mut wan_sessions, Instant::now());
+                for device_id in dropped {
+                    known.retain(|peer| peer.device_id != device_id);
+                    set_peers(&peers, &known);
+                    let _ = events_tx.send(NodeEvent::PeerDisconnected {
+                        device_id: device_id.clone(),
+                    });
+                    let _ = events_tx.send(NodeEvent::Notice(format!(
+                        "{device_id} stopped answering and was disconnected"
+                    )));
                 }
 
                 // Keepalive.
@@ -1620,6 +1709,54 @@ mod tests {
 
         let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, vec!["Connected", "Alpha Laptop", "Zulu Phone"]);
+    }
+
+    #[test]
+    fn a_ping_is_answered_once() {
+        let mut ping = Packet::new(PacketType::Ping);
+        ping.body_mut().insert_u64("at", 1234);
+
+        let reply = ping_reply(&ping).expect("a reply");
+        assert_eq!(reply.ptype(), PacketType::Ping);
+        assert_eq!(reply.body().get_bool("ack"), Some(true));
+        assert_eq!(reply.body().get_u64("at"), Some(1234));
+
+        // The answer is never answered, so the two cannot ping-pong.
+        assert!(ping_reply(&reply).is_none());
+    }
+
+    #[test]
+    fn other_packets_are_not_answered() {
+        assert!(ping_reply(&Packet::data("cosync.clipboard.set")).is_none());
+    }
+
+    #[test]
+    fn a_silent_peer_is_dropped() {
+        let now = Instant::now();
+
+        let mut links = HashMap::new();
+        let mut wan_sessions = HashMap::new();
+
+        links.insert(
+            "fresh".to_owned(),
+            PeerLinks {
+                last_seen: now,
+                ..Default::default()
+            },
+        );
+        links.insert(
+            "silent".to_owned(),
+            PeerLinks {
+                last_seen: now - SILENT_AFTER - Duration::from_secs(1),
+                ..Default::default()
+            },
+        );
+
+        let dropped = expire_silent_links(&mut links, &mut wan_sessions, now);
+
+        assert_eq!(dropped, vec!["silent".to_owned()]);
+        assert!(links.contains_key("fresh"));
+        assert!(!links.contains_key("silent"));
     }
 
     #[test]
