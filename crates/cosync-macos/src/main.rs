@@ -44,6 +44,8 @@ use menu::{Action, MenuState};
 
 #[cfg(target_os = "macos")]
 fn main() -> Result<()> {
+    init_logging();
+
     let mtm = MainThreadMarker::new().expect("the app runs on the main thread");
 
     // Where the menu clicks go.
@@ -459,6 +461,47 @@ fn now_seconds() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+/// Sends the log to a file.
+///
+/// A menu bar app has no terminal, so without this nothing that goes wrong
+/// in the field could be read afterwards. The file is
+/// `~/Library/Logs/CoSync.log`, and `COSYNC_LOG` selects the level.
+#[cfg(target_os = "macos")]
+fn init_logging() {
+    use tracing_subscriber::filter::LevelFilter;
+
+    let level = match std::env::var("COSYNC_LOG")
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "trace" => LevelFilter::TRACE,
+        "debug" => LevelFilter::DEBUG,
+        "warn" => LevelFilter::WARN,
+        "error" => LevelFilter::ERROR,
+        _ => LevelFilter::INFO,
+    };
+
+    let path = std::env::var("HOME")
+        .map(|home| std::path::PathBuf::from(home).join("Library/Logs/CoSync.log"))
+        .unwrap_or_else(|_| std::path::PathBuf::from("CoSync.log"));
+
+    let Ok(file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    else {
+        return;
+    };
+
+    let _ = tracing_subscriber::fmt()
+        .with_writer(std::sync::Mutex::new(file))
+        .with_ansi(false)
+        .with_target(false)
+        .with_max_level(level)
+        .try_init();
 }
 
 /// The name of this machine.

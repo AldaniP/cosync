@@ -442,6 +442,11 @@ impl SharePlugin {
         let name = body.get_str("name").unwrap_or("file");
         let size = body.get_u64("size").unwrap_or(0);
 
+        tracing::debug!(
+            "share request from {}: id={id} kind={kind} name={name} size={size}",
+            context.device_id
+        );
+
         // Immediate text snippet or URL.
         if kind == "text" || kind == "url" {
             let content = body.get_str(kind).unwrap_or("").to_owned();
@@ -514,6 +519,8 @@ impl SharePlugin {
             return Ok(());
         };
 
+        tracing::debug!("share chunk id={id} seq={seq} len={}", data.len());
+
         let (should_ack, ack_seq) = {
             let mut state =
                 self.inner.state.lock().map_err(|_| {
@@ -522,6 +529,13 @@ impl SharePlugin {
             let Some(transfer) = state.incoming.get_mut(id) else {
                 return Ok(());
             };
+
+            tracing::debug!(
+                "share chunk id={id} seq={seq} expected={} received={}/{}",
+                transfer.next_seq,
+                transfer.received_bytes,
+                transfer.size
+            );
 
             // Write chunk if it matches or advances the sequence.
             if seq == transfer.next_seq {

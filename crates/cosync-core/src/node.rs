@@ -899,6 +899,12 @@ async fn run(
                         }
                     }
                     Internal::Packet(device_id, packet) => {
+                        tracing::debug!(
+                            "packet from {device_id}: type={} plugin={:?}",
+                            packet.ptype(),
+                            packet.plugin_type()
+                        );
+
                         if !links.contains_key(&device_id) {
                             // The peer has not been confirmed yet.
                             continue;
