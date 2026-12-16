@@ -38,6 +38,13 @@ pub struct WanSession {
     /// per broker. The copies are identical, and the second copy would
     /// otherwise move the receive counter past the frame that follows it.
     recent: VecDeque<[u8; 8]>,
+    /// The salt of the peer's hello the current session was built from.
+    peer_salt: Option<Vec<u8>>,
+    /// The capabilities we advertise when we start over.
+    capabilities_in: Vec<String>,
+    capabilities_out: Vec<String>,
+    /// Set when an established session was replaced by a fresh handshake.
+    restarted: bool,
 }
 
 impl WanSession {
@@ -63,13 +70,17 @@ impl WanSession {
             handshake: WanHandshake::new(
                 pair_secret,
                 device_id,
-                capabilities_in,
-                capabilities_out,
+                capabilities_in.clone(),
+                capabilities_out.clone(),
             )?,
             sender: None,
             receiver: None,
             sas: None,
             recent: VecDeque::new(),
+            peer_salt: None,
+            capabilities_in,
+            capabilities_out,
+            restarted: false,
         })
     }
 
@@ -127,6 +138,12 @@ impl WanSession {
         wire.extend_from_slice(&HELLO_MAGIC);
         wire.extend_from_slice(&self.handshake.local_wire()?);
         Ok(wire)
+    }
+
+    /// Whether the session was just rebuilt, which means our hello has to be
+    /// published again.
+    pub fn take_restarted(&mut self) -> bool {
+        std::mem::take(&mut self.restarted)
     }
 
     /// Whether the peer has been found and the session is usable.
@@ -209,6 +226,38 @@ impl WanSession {
 
         if payload.starts_with(&HELLO_MAGIC) {
             let wire = &payload[HELLO_MAGIC.len()..];
+
+            if wire.len() < crate::crypto::wan::SALT_LEN {
+                return Err(crate::transport::TransportError::Unexpected(
+                    "the hello is too short".to_owned(),
+                ));
+            }
+            let salt = wire[..crate::crypto::wan::SALT_LEN].to_vec();
+
+            // The same hello again: the peer repeats it until it is answered.
+            if self.peer_salt.as_ref() == Some(&salt) {
+                return Ok(None);
+            }
+
+            // A different hello while the session is up means the peer started
+            // over, for instance because it was restarted. The old session can
+            // never work again, so a fresh handshake is started from the new
+            // hello. The peer is not established yet, so it will accept the
+            // hello we send next and both sides end up with the same keys.
+            if self.sender.is_some() {
+                self.handshake = WanHandshake::new(
+                    self.pair_secret,
+                    &self.my_device_id,
+                    self.capabilities_in.clone(),
+                    self.capabilities_out.clone(),
+                )?;
+                self.sender = None;
+                self.receiver = None;
+                self.restarted = true;
+                tracing::debug!("the peer started over, adopting its new hello");
+            }
+
+            self.peer_salt = Some(salt);
             self.handshake.accept(wire)?;
 
             if self.handshake.is_complete() {
@@ -370,6 +419,64 @@ mod tests {
         let hello = other.hello().expect("hello");
 
         assert!(client.handle(&hello).is_err());
+    }
+
+    #[test]
+    fn a_restarted_peer_is_adopted() {
+        // Two sessions that are up and running.
+        let mut pair = sessions();
+        let client_hello = pair.0.hello().expect("hello");
+        let server_hello = pair.1.hello().expect("hello");
+        pair.0.handle(&server_hello).expect("handles");
+        pair.1.handle(&client_hello).expect("handles");
+
+        let (mut client, server) = pair;
+        assert!(client.is_established());
+        assert!(server.is_established());
+
+        // The server is restarted: a brand new session, with a new ephemeral key.
+        let mut restarted =
+            WanSession::new(secret(), "zzzz", "aaaa", "Alpha", Vec::new(), Vec::new())
+                .expect("session");
+
+        let restarted_hello = restarted.hello().expect("hello");
+
+        // The client notices that the hello is a new one and starts over.
+        client.handle(&restarted_hello).expect("handles");
+        assert!(client.take_restarted(), "the client should have adopted it");
+
+        // Its fresh hello is what the restarted peer needs to finish.
+        let reply = client.hello().expect("hello");
+        restarted.handle(&reply).expect("handles");
+        assert!(restarted.is_established());
+
+        // And the two agree on the keys: a packet crosses.
+        let packet = Packet::data("cosync.ping");
+        let sealed = restarted.seal(&packet).expect("seals");
+        let received = client.handle(&sealed).expect("handles").expect("a packet");
+        assert_eq!(received.ptype(), PacketType::Data);
+    }
+
+    #[test]
+    fn a_repeated_hello_does_not_restart_the_session() {
+        // First bring the session up.
+        let (mut client, mut server) = sessions();
+        let client_hello = client.hello().expect("hello");
+        let server_hello = server.hello().expect("hello");
+        client.handle(&server_hello).expect("handles");
+        server.handle(&client_hello).expect("handles");
+        assert!(client.is_established());
+
+        let restarted = WanSession::new(secret(), "zzzz", "aaaa", "Alpha", Vec::new(), Vec::new())
+            .expect("session");
+
+        let hello = restarted.hello().expect("hello");
+        client.handle(&hello).expect("handles");
+        assert!(client.take_restarted());
+
+        // The same hello again, as the peer repeats it: nothing happens.
+        client.handle(&hello).expect("handles");
+        assert!(!client.take_restarted());
     }
 
     #[test]

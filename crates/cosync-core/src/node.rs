@@ -1162,6 +1162,13 @@ async fn run(
                             }
                         }
 
+                        // A session that was just rebuilt needs its hello
+                        // published again, so the peer can finish the new
+                        // handshake.
+                        if handle.session.take_restarted() {
+                            handle.hellos_sent = 0;
+                        }
+
                         // Establishment is one-sided, so a few extra hellos
                         // are sent after it: the peer may have subscribed a
                         // moment after our last announcement.
