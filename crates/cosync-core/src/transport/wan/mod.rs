@@ -33,6 +33,16 @@ use tokio::sync::mpsc;
 use crate::transport::error::{Result, TransportError};
 use broker::Broker;
 
+/// The largest MQTT packet this client accepts.
+///
+/// rumqttc defaults to advertising 10 KiB to the broker, and a broker does not
+/// send anything larger than that to the client. A CoSync frame carrying a
+/// 32 KiB file chunk is well over it, so every chunk was silently dropped by
+/// the broker while small packets went through. One megabyte matches what the
+/// public brokers allow and comfortably covers the 128 KiB frame limit plus
+/// the MQTT overhead.
+pub const MAX_MQTT_PACKET: u32 = 1024 * 1024;
+
 /// What the transport asks a broker connection to do.
 #[derive(Debug)]
 enum Command {
@@ -239,6 +249,7 @@ async fn run_broker(
         let mut options = MqttOptions::new(client_id.clone(), broker.host.to_owned(), broker.port);
         options.set_transport(Transport::tls_with_config(tls_config()));
         options.set_keep_alive(Duration::from_secs(30));
+        options.set_max_packet_size(Some(MAX_MQTT_PACKET));
         options.set_clean_start(true);
         options.set_connection_timeout(15);
 

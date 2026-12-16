@@ -60,7 +60,8 @@ B_PID=$!
 sleep 15
 
 echo "== send a file from Alpha to Beta =="
-printf 'a file over the relay %s\n' "$(date)" > "$WORK/payload.txt"
+# Larger than the 10 KB MQTT default limit, so a real file is exercised.
+yes "a line of a file that goes over the relay" | head -c 200000 > "$WORK/payload.txt"
 
 COSYNC_DATA_DIR="$WORK/a" "$BIN" send "$B_ID" "$WORK/payload.txt"
 
