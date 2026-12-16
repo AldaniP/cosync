@@ -697,6 +697,36 @@ class CoSyncService : Service() {
         manager.notify(RING_NOTIFICATION_ID, notif)
     }
 
+    /**
+     * Locks the screen because a paired device asked.
+     *
+     * Locking needs the device administrator policy. If the user has not
+     * enabled it yet, the activation screen is opened once, with an
+     * explanation of why.
+     */
+    private fun lockDevice() {
+        val manager = getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(this, CoSyncDeviceAdmin::class.java)
+
+        if (manager.isAdminActive(admin)) {
+            manager.lockNow()
+            return
+        }
+
+        // The activation screen refuses to be started as a new task, and a
+        // service can only start activities that way. So the request goes to
+        // the activity, which starts it without that flag.
+        try {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(MainActivity.EXTRA_ENABLE_ADMIN, true)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            Log.e(TAG, "could not ask for the device admin policy", e)
+        }
+    }
+
     private fun buildForegroundNotification(status: String): Notification {
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
         val pendingIntent = PendingIntent.getActivity(
