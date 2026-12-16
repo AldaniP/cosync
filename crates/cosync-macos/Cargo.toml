@@ -20,12 +20,6 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 sha2 = { workspace = true }
 libc = { workspace = true }
-    "UNUserNotificationCenter",
-    "UNNotificationContent",
-    "UNNotificationRequest",
-    "UNNotificationSound",
-    "block2",
-] }
 
 # The menu bar is drawn with AppKit directly. The obvious alternative,
 # `tray-icon` and `muda`, drag in a whole windowing toolkit and the Linux
