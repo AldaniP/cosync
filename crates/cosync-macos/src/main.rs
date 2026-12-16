@@ -182,7 +182,13 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                                 "notification received from peer={device_id} app={}",
                                 notif.app_name
                             );
-                            last_notification = Some((device_id.clone(), notif.id.clone()));
+                            // Only a notification that can take a reply is worth
+                            // remembering: a messaging app posts its message
+                            // notification and then a group summary, and the
+                            // summary arrives last but cannot be replied to.
+                            if notif.can_reply {
+                                last_notification = Some((device_id.clone(), notif.id.clone()));
+                            }
                             let title = format!("{}: {}", notif.app_name, notif.title);
                             let subtitle = notif.conversation_title.as_deref().unwrap_or("");
                             let full_body = if subtitle.is_empty() {
