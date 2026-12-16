@@ -11,6 +11,8 @@
 #[cfg(target_os = "macos")]
 mod clipboard;
 #[cfg(target_os = "macos")]
+mod inject;
+#[cfg(target_os = "macos")]
 mod menu;
 #[cfg(target_os = "macos")]
 mod updater;
@@ -123,6 +125,10 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
     builder = builder.plugin(Box::new(media.clone()));
     let mut media_rx = media.subscribe();
 
+    let remoteinput = cosync_core::plugin::remoteinput::RemoteInputPlugin::new();
+    builder = builder.plugin(Box::new(remoteinput.clone()));
+    let mut input_rx = remoteinput.subscribe();
+
     // What each device is playing, as the menu shows it.
     let mut media_labels: Vec<(String, String)> = Vec::new();
 
@@ -149,6 +155,8 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
     let mut ping_rx_active = true;
     let mut lock_rx_active = true;
     let mut media_rx_active = true;
+    let mut input_rx_active = true;
+    let mut asked_for_accessibility = false;
     let mut notif_rx_active = true;
 
     loop {
@@ -245,6 +253,48 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                     }
                 }
             }
+            input = input_rx.recv(), if input_rx_active => {
+                match input {
+                    Ok(cosync_core::plugin::remoteinput::RemoteInputEvent::Input {
+                        device_id,
+                        event,
+                    }) => {
+                        tracing::debug!("input from {device_id}: {event:?}");
+
+                        // Posting events needs the Accessibility permission,
+                        // and macOS ignores them silently without it.
+                        if !inject::is_trusted() {
+                            if !asked_for_accessibility {
+                                asked_for_accessibility = true;
+                                tracing::warn!(
+                                    "input from {device_id} needs the Accessibility permission"
+                                );
+                                inject::request_permission();
+                            }
+                            continue;
+                        }
+
+                        use cosync_core::plugin::remoteinput::InputEvent;
+                        match event {
+                            InputEvent::Move { dx, dy } => inject::move_pointer(dx, dy),
+                            InputEvent::Click { button } => inject::click(button),
+                            InputEvent::Scroll { dx, dy } => inject::scroll(dx, dy),
+                            InputEvent::Key { text, .. } => {
+                                if let Some(text) = text {
+                                    inject::type_text(&text);
+                                }
+                            }
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
+                        tracing::warn!("input event stream lagged by {missed} events");
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        input_rx_active = false;
+                    }
+                }
+            }
+
             media = media_rx.recv(), if media_rx_active => {
                 match media {
                     Ok(cosync_core::plugin::media::MediaEvent::Info { device_id, now_playing }) => {

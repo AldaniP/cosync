@@ -22,6 +22,7 @@ use crate::plugin::lock::{LockEvent, LockPlugin};
 use crate::plugin::media::{MediaCommand, MediaEvent, MediaPlugin, NowPlaying};
 use crate::plugin::notification::{NotificationEvent, NotificationPayload, NotificationPlugin};
 use crate::plugin::ping::{PingEvent, PingPlugin};
+use crate::plugin::remoteinput::{InputEvent, RemoteInputPlugin};
 use crate::plugin::share::{ShareEvent, SharePlugin};
 use crate::protocol::Packet;
 use crate::store::load_or_create;
@@ -155,6 +156,7 @@ struct AndroidNodeState {
     lock_rx: Mutex<Option<tokio::sync::broadcast::Receiver<LockEvent>>>,
     media_rx: Mutex<Option<tokio::sync::broadcast::Receiver<MediaEvent>>>,
     media: MediaPlugin,
+    remoteinput: RemoteInputPlugin,
     battery: BatteryPlugin,
     ping: PingPlugin,
     last_polled_clipboard_ver: Mutex<u64>,
@@ -218,6 +220,8 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
             let media = MediaPlugin::new();
             let media_rx = media.subscribe();
 
+            let remoteinput = RemoteInputPlugin::new();
+
             let config = NodeConfig {
                 name: name_str,
                 device_type: DeviceType::Phone,
@@ -239,7 +243,8 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
                     .plugin(Box::new(battery.clone()))
                     .plugin(Box::new(ping.clone()))
                     .plugin(Box::new(lock))
-                    .plugin(Box::new(media.clone()));
+                    .plugin(Box::new(media.clone()))
+                    .plugin(Box::new(remoteinput.clone()));
                 let mut started = builder.start().await.ok()?;
                 let events = started.take_events()?;
                 Some((started, events))
@@ -262,6 +267,7 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
                 lock_rx: Mutex::new(Some(lock_rx)),
                 media_rx: Mutex::new(Some(media_rx)),
                 media,
+                remoteinput,
                 battery,
                 ping,
                 last_polled_clipboard_ver: Mutex::new(0),
@@ -295,6 +301,126 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeGetDeviceId<'c
         let jstr = JString::from_str(env, id_str)?;
         Ok(jstr.into_raw())
     });
+
+    outcome.resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Sends input to every connected peer, which turns it into real events.
+fn send_input(state: &AndroidNodeState, event: &InputEvent) -> bool {
+    let Ok(lock) = state.node.lock() else {
+        return false;
+    };
+    let Some(node) = lock.as_ref() else {
+        return false;
+    };
+
+    let sender = node.plugin_sender();
+    let mut sent = false;
+    for peer in node.peers() {
+        let ok = state
+            .remoteinput
+            .send(&sender, &peer.device_id, event)
+            .is_ok();
+        sent = sent || ok;
+    }
+    sent
+}
+
+/// Moves the pointer of the peer by a delta.
+#[no_mangle]
+pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeSendInputMove<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    j_dx: jni::sys::jdouble,
+    j_dy: jni::sys::jdouble,
+) -> jboolean {
+    let outcome = unowned_env.with_env(
+        |_env| -> std::result::Result<jboolean, jni::errors::Error> {
+            let Some(state) = NODE_STATE.get() else {
+                return Ok(JNI_FALSE);
+            };
+            let sent = send_input(state, &InputEvent::Move { dx: j_dx, dy: j_dy });
+            Ok(if sent { JNI_TRUE } else { JNI_FALSE })
+        },
+    );
+
+    outcome.resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Clicks a button on the peer: 0 is left, 1 is right.
+#[no_mangle]
+pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeSendInputClick<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    j_button: jni::sys::jint,
+) -> jboolean {
+    let outcome = unowned_env.with_env(
+        |_env| -> std::result::Result<jboolean, jni::errors::Error> {
+            let Some(state) = NODE_STATE.get() else {
+                return Ok(JNI_FALSE);
+            };
+            let sent = send_input(
+                state,
+                &InputEvent::Click {
+                    button: j_button.clamp(0, 1) as u8,
+                },
+            );
+            Ok(if sent { JNI_TRUE } else { JNI_FALSE })
+        },
+    );
+
+    outcome.resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Scrolls on the peer.
+#[no_mangle]
+pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeSendInputScroll<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    j_dx: jni::sys::jdouble,
+    j_dy: jni::sys::jdouble,
+) -> jboolean {
+    let outcome = unowned_env.with_env(
+        |_env| -> std::result::Result<jboolean, jni::errors::Error> {
+            let Some(state) = NODE_STATE.get() else {
+                return Ok(JNI_FALSE);
+            };
+            let sent = send_input(state, &InputEvent::Scroll { dx: j_dx, dy: j_dy });
+            Ok(if sent { JNI_TRUE } else { JNI_FALSE })
+        },
+    );
+
+    outcome.resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Types text on the peer.
+#[no_mangle]
+pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeSendInputText<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    j_text: JString<'caller>,
+) -> jboolean {
+    let outcome = unowned_env.with_env(
+        |_env| -> std::result::Result<jboolean, jni::errors::Error> {
+            let text = j_text.to_string();
+            if text.is_empty() {
+                return Ok(JNI_FALSE);
+            }
+
+            let Some(state) = NODE_STATE.get() else {
+                return Ok(JNI_FALSE);
+            };
+            let sent = send_input(
+                state,
+                &InputEvent::Key {
+                    keysym: 0,
+                    pressed: true,
+                    text: Some(text),
+                },
+            );
+            Ok(if sent { JNI_TRUE } else { JNI_FALSE })
+        },
+    );
 
     outcome.resolve::<ThrowRuntimeExAndDefault>()
 }

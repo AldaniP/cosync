@@ -126,6 +126,55 @@
             android:textColor="@color/muted"
             android:textSize="12sp" />
 
+        <!-- Remote input -->
+        <TextView
+            style="@style/SectionLabel"
+            android:text="TOUCHPAD" />
+
+        <View
+            android:id="@+id/touchpad"
+            android:layout_width="match_parent"
+            android:layout_height="220dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_device" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Drag to move the pointer, tap to click, two fingers to scroll."
+            android:textColor="@color/muted"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnRightClick"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Right Click" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/inputText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:hint="Text to type on the Mac"
+                android:inputType="text" />
+
+            <Button
+                android:id="@+id/btnSendText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="Send" />
+        </LinearLayout>
+
         <!-- Clipboard -->
         <Button
             android:id="@+id/btnSendClipboard"

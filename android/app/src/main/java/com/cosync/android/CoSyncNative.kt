@@ -118,6 +118,18 @@ object CoSyncNative {
      */
     external fun nativeSendMediaCommand(deviceId: String, command: String): Boolean
 
+    /** Moves the pointer of the peer by a delta. */
+    external fun nativeSendInputMove(dx: Double, dy: Double): Boolean
+
+    /** Clicks a button on the peer: 0 is left, 1 is right. */
+    external fun nativeSendInputClick(button: Int): Boolean
+
+    /** Scrolls on the peer. */
+    external fun nativeSendInputScroll(dx: Double, dy: Double): Boolean
+
+    /** Types text on the peer. */
+    external fun nativeSendInputText(text: String): Boolean
+
     /**
      * Pings one device, so it shows something.
      */

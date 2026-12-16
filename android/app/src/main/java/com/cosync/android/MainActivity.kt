@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -26,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /**
  * Main Activity showing CoSync status, device identity, manual controls, and auto-updater.
@@ -51,6 +53,12 @@ class MainActivity : AppCompatActivity() {
 
     /** What the device list was last drawn from, so it is not rebuilt every second. */
     private var lastDeviceSignature: String? = null
+
+    /** The last touch position, for the touchpad deltas. */
+    private var touchX = 0f
+    private var touchY = 0f
+    private var touchDownAt = 0L
+    private var touchMoved = 0f
 
     /** The file picker of the "Send File" buttons. */
     private val openFileForDevice =
@@ -108,6 +116,10 @@ class MainActivity : AppCompatActivity() {
         statusView = findViewById(R.id.txtStatus)
         deviceList = findViewById(R.id.deviceList)
         val btnSendClipboard = findViewById<Button>(R.id.btnSendClipboard)
+        val touchpad = findViewById<View>(R.id.touchpad)
+        val btnRightClick = findViewById<Button>(R.id.btnRightClick)
+        val inputText = findViewById<EditText>(R.id.inputText)
+        val btnSendText = findViewById<Button>(R.id.btnSendText)
         val btnPairCode = findViewById<Button>(R.id.btnPairCode)
         val btnShowPairCode = findViewById<Button>(R.id.btnShowPairCode)
         val btnRefresh = findViewById<Button>(R.id.btnRefresh)
@@ -186,6 +198,59 @@ class MainActivity : AppCompatActivity() {
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
+        }
+
+        // The touchpad sends pointer deltas, a tap becomes a click and two
+        // fingers scroll, the way a laptop touchpad behaves.
+        touchpad.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    touchX = event.x
+                    touchY = event.y
+                    touchDownAt = event.eventTime
+                    touchMoved = 0f
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (event.pointerCount >= 2) {
+                        val average = averageY(event)
+                        val dy = average - touchY
+                        if (abs(dy) > 2f) {
+                            CoSyncNative.nativeSendInputScroll(0.0, (-dy / 30.0).toDouble())
+                            touchY = average
+                        }
+                    } else {
+                        val dx = event.x - touchX
+                        val dy = event.y - touchY
+                        touchMoved += abs(dx) + abs(dy)
+                        if (dx != 0f || dy != 0f) {
+                            CoSyncNative.nativeSendInputMove(dx.toDouble(), dy.toDouble())
+                            touchX = event.x
+                            touchY = event.y
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (touchMoved < 12f && event.eventTime - touchDownAt < 300) {
+                        CoSyncNative.nativeSendInputClick(0)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        btnRightClick.setOnClickListener {
+            CoSyncNative.nativeSendInputClick(1)
+        }
+
+        btnSendText.setOnClickListener {
+            val text = inputText.text.toString()
+            if (text.isNotEmpty()) {
+                CoSyncNative.nativeSendInputText(text)
+                inputText.setText("")
+            }
         }
 
         btnSendClipboard.setOnClickListener {
@@ -373,6 +438,15 @@ class MainActivity : AppCompatActivity() {
                 .setOnDismissListener { pairingDialog = null }
                 .show()
         }
+    }
+
+    /** The average y of all the fingers on the touchpad. */
+    private fun averageY(event: MotionEvent): Float {
+        var sum = 0f
+        for (index in 0 until event.pointerCount) {
+            sum += event.getY(index)
+        }
+        return sum / event.pointerCount
     }
 
     /**
