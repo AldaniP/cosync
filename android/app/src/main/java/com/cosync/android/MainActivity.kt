@@ -32,6 +32,11 @@ import kotlinx.coroutines.launch
  */
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        /** Set when a lock request needs the device administrator policy. */
+        const val EXTRA_ENABLE_ADMIN = "enable_admin"
+    }
+
     private val activityJob = Job()
     private val activityScope = CoroutineScope(Dispatchers.Main + activityJob)
 
@@ -84,6 +89,8 @@ class MainActivity : AppCompatActivity() {
 
         // Ensure background service is running
         CoSyncService.start(this)
+
+        maybeEnableAdmin(intent)
 
         // Notifications are how the service shows its state and how a peer's
         // ping or ring is announced, so the permission is asked for once.
@@ -247,6 +254,34 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        maybeEnableAdmin(intent)
+    }
+
+    /**
+     * Opens the device administrator activation screen, once.
+     *
+     * It has to happen here: the screen refuses to be started as a new task,
+     * which is the only way a service can start an activity.
+     */
+    private fun maybeEnableAdmin(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_ENABLE_ADMIN, false) != true) {
+            return
+        }
+        intent.removeExtra(EXTRA_ENABLE_ADMIN)
+
+        val admin = android.content.ComponentName(this, CoSyncDeviceAdmin::class.java)
+        val request = Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+            putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
+            putExtra(
+                android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                "This lets a paired Mac lock this phone's screen."
+            )
+        }
+        startActivity(request)
     }
 
     override fun onResume() {

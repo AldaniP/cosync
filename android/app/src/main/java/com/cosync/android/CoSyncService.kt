@@ -647,14 +647,13 @@ class CoSyncService : Service() {
             return
         }
 
+        // The activation screen refuses to be started as a new task, and a
+        // service can only start activities that way. So the request goes to
+        // the activity, which starts it without that flag.
         try {
-            val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-                putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
-                putExtra(
-                    DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                    "This lets a paired Mac lock this phone's screen."
-                )
+            val intent = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(MainActivity.EXTRA_ENABLE_ADMIN, true)
             }
             startActivity(intent)
         } catch (e: Exception) {
