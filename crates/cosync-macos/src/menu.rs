@@ -17,7 +17,7 @@ use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSImage, NSMenu, NSMenuItem,
     NSSquareStatusItemLength, NSStatusBar, NSStatusItem,
 };
-use objc2_foundation::{MainThreadMarker, NSString, NSTimer};
+use objc2_foundation::{MainThreadMarker, NSSize, NSString, NSTimer};
 
 use cosync_core::node::DeviceEntry;
 
@@ -335,10 +335,28 @@ pub fn install(mtm: MainThreadMarker) -> Retained<NSStatusItem> {
     let item = status_bar.statusItemWithLength(NSSquareStatusItemLength);
 
     if let Some(button) = item.button(mtm) {
-        if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-            &NSString::from_str("link"),
-            None,
-        ) {
+        // The status bar shows the application icon, shrunk to fit the menu
+        // bar. "NSApplicationIcon" is AppKit's name for the app icon
+        // (`NSImageNameApplicationIcon`).
+        let image = match NSImage::imageNamed(&NSString::from_str("NSApplicationIcon")) {
+            Some(icon) => {
+                icon.setSize(NSSize {
+                    width: 18.0,
+                    height: 18.0,
+                });
+                // The app icon is coloured; a template image would be
+                // flattened to a monochrome silhouette.
+                icon.setTemplate(false);
+                Some(icon)
+            }
+            // Without an app icon (for example when run outside a signed
+            // bundle) fall back to the symbol that was used before.
+            None => NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                &NSString::from_str("link"),
+                None,
+            ),
+        };
+        if let Some(image) = image {
             button.setImage(Some(&image));
         }
     }

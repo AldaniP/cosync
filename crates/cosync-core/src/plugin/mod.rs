@@ -13,8 +13,10 @@ pub mod battery;
 pub mod clipboard;
 pub mod findmyphone;
 pub mod lock;
+pub mod media;
 pub mod notification;
 pub mod ping;
+pub mod remoteinput;
 pub mod share;
 
 use std::sync::Arc;
