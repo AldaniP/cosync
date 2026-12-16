@@ -34,6 +34,8 @@ pub enum Action {
     RejectPairing(String),
     /// Remove a device, so it has to be paired again.
     ForgetDevice(String),
+    /// Reply to the last notification that arrived.
+    ReplyToLastNotification,
     /// Check for application updates.
     CheckForUpdates,
     /// Pair with a device by typing a code.
@@ -52,6 +54,8 @@ const UPDATE_TAG: isize = -2;
 const PAIR_TAG: isize = -3;
 /// The tag of the menu item that shows a code.
 const PAIR_SHOW_TAG: isize = -4;
+/// The tag of the menu item that replies to a notification.
+const REPLY_TAG: isize = -5;
 
 /// The first tag of the per-device items. Each device gets ten numbers.
 const DEVICE_TAG_BASE: isize = 10000;
@@ -163,6 +167,8 @@ define_class!(
                 Action::PairWithCode
             } else if tag == PAIR_SHOW_TAG {
                 Action::ShowPairingCode
+            } else if tag == REPLY_TAG {
+                Action::ReplyToLastNotification
             } else if (DEVICE_TAG_BASE..DEVICE_TAG_BASE + 10000).contains(&tag) {
                 let offset = tag - DEVICE_TAG_BASE;
                 let index = offset / 10;
@@ -446,6 +452,11 @@ fn rebuild() {
     }
 
     menu.addItem(&NSMenuItem::separatorItem(mtm));
+    menu.addItem(&action_item(
+        mtm,
+        "Reply to Last Notification...",
+        REPLY_TAG,
+    ));
     menu.addItem(&action_item(mtm, "Show Pairing Code...", PAIR_SHOW_TAG));
     menu.addItem(&action_item(mtm, "Pair with Code...", PAIR_TAG));
     menu.addItem(&action_item(mtm, "Check for Updates...", UPDATE_TAG));

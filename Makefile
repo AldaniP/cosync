@@ -11,7 +11,7 @@ CARGO_FLAGS ?= --workspace
 TARGET_DIR ?= target
 
 .DEFAULT_GOAL := help
-.PHONY: help fmt fmt-check lint test check build release clean run sizes demo wan-demo share-demo pair-demo management-demo fetch
+.PHONY: help fmt fmt-check lint test check build release clean run sizes demo wan-demo share-demo pair-demo management-demo restart-demo fetch
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -35,6 +35,9 @@ pair-demo: ## Pair two devices over the relay with a shared code
 management-demo: ## Prove that files land in Downloads/cosystem and that a forgotten device must re-pair
 	@echo "Quit the CoSync menu bar app first."
 	sh scripts/management-demo.sh
+
+restart-demo: ## Prove that a relay link recovers after one side restarts
+	sh scripts/restart-demo.sh
 
 fmt: ## Format the workspace
 	$(CARGO) fmt --all

@@ -266,6 +266,15 @@ impl WanSession {
                 self.sender = Some(sender);
                 self.receiver = Some(receiver);
                 self.sas = Some(sas);
+
+                // The fingerprints of both sides have to match, mirrored,
+                // for a session to work. Printing them is what makes a
+                // half-broken session diagnosable from the logs alone.
+                tracing::debug!(
+                    "session ready: role={:?} keys={}",
+                    self.role(),
+                    self.key_fingerprint()
+                );
             }
 
             return Ok(None);
