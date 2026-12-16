@@ -1,9 +1,12 @@
 package com.cosync.android
 
+import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -81,6 +84,15 @@ class MainActivity : AppCompatActivity() {
 
         // Ensure background service is running
         CoSyncService.start(this)
+
+        // Notifications are how the service shows its state and how a peer's
+        // ping or ring is announced, so the permission is asked for once.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
 
         setContentView(R.layout.activity_main)
 

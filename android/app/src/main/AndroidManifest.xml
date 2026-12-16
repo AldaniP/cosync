@@ -85,6 +85,20 @@
             </intent-filter>
         </activity>
 
+        <!-- Device administrator, so a paired device can lock the screen.
+             The user enables it from the first lock request. -->
+        <receiver
+            android:name=".CoSyncDeviceAdmin"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
         <!-- FileProvider for secure APK installation updates -->
         <provider
             android:name="androidx.core.content.FileProvider"

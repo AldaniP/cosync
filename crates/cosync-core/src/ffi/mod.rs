@@ -18,6 +18,7 @@ use crate::node::{Node, NodeConfig, NodeEvent};
 use crate::plugin::battery::{BatteryPlugin, BatteryStatus};
 use crate::plugin::clipboard::{ClipboardAccess, ClipboardPlugin, CLIPBOARD_SET};
 use crate::plugin::findmyphone::{FindMyPhoneEvent, FindMyPhonePlugin};
+use crate::plugin::lock::{LockEvent, LockPlugin};
 use crate::plugin::notification::{NotificationEvent, NotificationPayload, NotificationPlugin};
 use crate::plugin::ping::{PingEvent, PingPlugin};
 use crate::plugin::share::{ShareEvent, SharePlugin};
@@ -150,6 +151,7 @@ struct AndroidNodeState {
     notification_rx: Mutex<Option<tokio::sync::broadcast::Receiver<NotificationEvent>>>,
     findmyphone_rx: Mutex<Option<tokio::sync::broadcast::Receiver<FindMyPhoneEvent>>>,
     ping_rx: Mutex<Option<tokio::sync::broadcast::Receiver<PingEvent>>>,
+    lock_rx: Mutex<Option<tokio::sync::broadcast::Receiver<LockEvent>>>,
     battery: BatteryPlugin,
     ping: PingPlugin,
     last_polled_clipboard_ver: Mutex<u64>,
@@ -207,6 +209,9 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
             let ping = PingPlugin::new();
             let ping_rx = ping.subscribe();
 
+            let lock = LockPlugin::new();
+            let lock_rx = lock.subscribe();
+
             let config = NodeConfig {
                 name: name_str,
                 device_type: DeviceType::Phone,
@@ -226,7 +231,8 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
                     .plugin(Box::new(notification_clone))
                     .plugin(Box::new(findmyphone))
                     .plugin(Box::new(battery.clone()))
-                    .plugin(Box::new(ping.clone()));
+                    .plugin(Box::new(ping.clone()))
+                    .plugin(Box::new(lock));
                 let mut started = builder.start().await.ok()?;
                 let events = started.take_events()?;
                 Some((started, events))
@@ -246,6 +252,7 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
                 notification_rx: Mutex::new(Some(notification_rx)),
                 findmyphone_rx: Mutex::new(Some(findmyphone_rx)),
                 ping_rx: Mutex::new(Some(ping_rx)),
+                lock_rx: Mutex::new(Some(lock_rx)),
                 battery,
                 ping,
                 last_polled_clipboard_ver: Mutex::new(0),
@@ -657,7 +664,22 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePollEvent<'cal
             }
         }
 
-        // 4. Check ShareEvent
+        // 4. Check LockEvent
+        if let Ok(mut lock) = state.lock_rx.lock() {
+            if let Some(rx) = lock.as_mut() {
+                if let Ok(event) = rx.try_recv() {
+                    let msg = match event {
+                        LockEvent::Requested { device_id, lock } => {
+                            format!("LOCK|{device_id}|{}", if lock { 1 } else { 0 })
+                        }
+                    };
+                    let jstr = JString::from_str(env, msg)?;
+                    return Ok(jstr.into_raw());
+                }
+            }
+        }
+
+        // 5. Check ShareEvent
         if let Ok(mut lock) = state.share_rx.lock() {
             if let Some(rx) = lock.as_mut() {
                 if let Ok(share_event) = rx.try_recv() {

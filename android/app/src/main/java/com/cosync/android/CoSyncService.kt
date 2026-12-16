@@ -1,14 +1,19 @@
 package com.cosync.android
 
 import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
+import android.app.admin.DevicePolicyManager
+import android.app.Notification
+import android.app.admin.DevicePolicyManagerChannel
+import android.app.Notification
+import android.app.admin.DevicePolicyManagerManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ComponentName
 import android.content.Intent
+import android.content.ComponentName
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.media.AudioAttributes
@@ -410,6 +415,9 @@ class CoSyncService : Service() {
                 }
                 CoSyncStatus.devices(devices)
             }
+            "LOCK" -> {
+                lockDevice()
+            }
             "PING" -> {
                 val deviceId = parts.getOrNull(1) ?: ""
                 val message = parts.drop(2).joinToString("|").ifEmpty { "Ping!" }
@@ -623,6 +631,37 @@ class CoSyncService : Service() {
             } catch (e: Exception) {
                 Log.e(TAG, "could not ring", e)
             }
+        }
+    }
+
+    /**
+     * Locks the screen because a paired device asked.
+     *
+     * Locking needs the device administrator policy. If the user has not
+     * enabled it yet, the activation screen is opened once, with an
+     * explanation of why.
+     */
+    private fun lockDevice() {
+        val manager = getSystemService(DevicePolicyManager::class.java)
+        val admin = ComponentName(this, CoSyncDeviceAdmin::class.java)
+
+        if (manager.isAdminActive(admin)) {
+            manager.lockNow()
+            return
+        }
+
+        try {
+            val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
+                putExtra(
+                    DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                    "This lets a paired Mac lock this phone's screen."
+                )
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            Log.e(TAG, "could not ask for the device admin policy", e)
         }
     }
 

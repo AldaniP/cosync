@@ -115,6 +115,10 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
     builder = builder.plugin(Box::new(ping.clone()));
     let mut ping_rx = ping.subscribe();
 
+    let lock = cosync_core::plugin::lock::LockPlugin::new();
+    builder = builder.plugin(Box::new(lock.clone()));
+    let mut lock_rx = lock.subscribe();
+
     // The last battery each device reported, as the menu shows it.
     let mut batteries: Vec<(String, String)> = Vec::new();
 
@@ -136,6 +140,7 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
     let mut ring_rx_active = true;
     let mut battery_rx_active = true;
     let mut ping_rx_active = true;
+    let mut lock_rx_active = true;
     let mut notif_rx_active = true;
 
     loop {
@@ -232,6 +237,24 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                     }
                 }
             }
+            lock = lock_rx.recv(), if lock_rx_active => {
+                match lock {
+                    Ok(cosync_core::plugin::lock::LockEvent::Requested { device_id, lock }) => {
+                        tracing::info!("{device_id} asked to {} the screen", if lock { "lock" } else { "unlock" });
+                        show_notification(
+                            "CoSync: lock request",
+                            if lock { "A device asked to lock this screen" } else { "A device asked to unlock" },
+                        );
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
+                        tracing::warn!("lock event stream lagged by {missed} events");
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        lock_rx_active = false;
+                    }
+                }
+            }
+
             battery = battery_rx.recv(), if battery_rx_active => {
                 match battery {
                     Ok(cosync_core::plugin::battery::BatteryEvent::Status { device_id, status }) => {
@@ -383,6 +406,12 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                         tracing::info!("ringing {device_id}");
                         if let Err(error) = findmyphone.ring(&node.plugin_sender(), &device_id) {
                             tracing::warn!("could not ring {device_id}: {error}");
+                        }
+                    }
+                    Action::LockDevice(device_id) => {
+                        tracing::info!("asking {device_id} to lock");
+                        if let Err(error) = lock.request(&node.plugin_sender(), &device_id, true) {
+                            tracing::warn!("could not ask {device_id} to lock: {error}");
                         }
                     }
                     Action::PingDevice(device_id) => {
