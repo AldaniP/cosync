@@ -34,6 +34,8 @@ pub enum Action {
     RejectPairing(String),
     /// Remove a device, so it has to be paired again.
     ForgetDevice(String),
+    /// Ask a device to make a sound.
+    RingDevice(String),
     /// Check for application updates.
     CheckForUpdates,
     /// Pair with a device by typing a code.
@@ -61,6 +63,8 @@ const DEVICE_COPY: isize = 0;
 const DEVICE_FILE: isize = 1;
 /// The offset of "forget device" inside a device's range.
 const DEVICE_FORGET: isize = 2;
+/// The offset of "ring device" inside a device's range.
+const DEVICE_RING: isize = 3;
 
 /// Set when the user asked the application to stop.
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -180,6 +184,7 @@ define_class!(
                     DEVICE_COPY => Action::CopyTo(device.device_id.clone()),
                     DEVICE_FILE => Action::SendFileTo(device.device_id.clone()),
                     DEVICE_FORGET => Action::ForgetDevice(device.device_id.clone()),
+                    DEVICE_RING => Action::RingDevice(device.device_id.clone()),
                     _ => return,
                 }
             } else if (3000..4000).contains(&tag) {
@@ -431,6 +436,7 @@ fn rebuild() {
             if device.connected {
                 submenu.addItem(&action_item(mtm, "Send Clipboard", base + DEVICE_COPY));
                 submenu.addItem(&action_item(mtm, "Send File...", base + DEVICE_FILE));
+                submenu.addItem(&action_item(mtm, "Ring Device", base + DEVICE_RING));
                 submenu.addItem(&NSMenuItem::separatorItem(mtm));
             }
 

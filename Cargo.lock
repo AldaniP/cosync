@@ -156,7 +156,7 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
 name = "cosync-core"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "chacha20poly1305",
  "ciborium",
@@ -181,7 +181,7 @@ dependencies = [
 
 [[package]]
 name = "cosync-daemon"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "anyhow",
  "cosync-core",
@@ -194,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "cosync-macos"
-version = "0.2.14"
+version = "0.2.15"
 dependencies = [
  "anyhow",
  "cosync-core",

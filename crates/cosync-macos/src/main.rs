@@ -103,6 +103,10 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
     builder = builder.plugin(Box::new(notification.clone()));
     let mut notif_rx = notification.subscribe();
 
+    let findmyphone = cosync_core::plugin::findmyphone::FindMyPhonePlugin::new();
+    builder = builder.plugin(Box::new(findmyphone.clone()));
+    let mut ring_rx = findmyphone.subscribe();
+
     let mut node = builder.start().await?;
     let mut events = node.take_events().expect("the node hands out its events");
 
@@ -118,6 +122,7 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
     let mut devices: Vec<cosync_core::node::DeviceEntry> = Vec::new();
     let mut pending_pairings: Vec<(String, String)> = Vec::new();
     let mut share_rx_active = true;
+    let mut ring_rx_active = true;
     let mut notif_rx_active = true;
 
     loop {
@@ -214,6 +219,21 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                     }
                 }
             }
+            ring = ring_rx.recv(), if ring_rx_active => {
+                match ring {
+                    Ok(cosync_core::plugin::findmyphone::FindMyPhoneEvent::Ring { device_id }) => {
+                        tracing::info!("ring requested by {device_id}");
+                        show_notification("CoSync", "A device asked us to ring");
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
+                        tracing::warn!("ring event stream lagged by {missed} events");
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        ring_rx_active = false;
+                    }
+                }
+            }
+
             Some(event) = events.recv() => {
                 match event {
                     NodeEvent::PeerConnected(peer) => {
@@ -302,6 +322,12 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                             pending_pairings: pending_pairings.clone(),
                             status: String::new(),
                         });
+                    }
+                    Action::RingDevice(device_id) => {
+                        tracing::info!("ringing {device_id}");
+                        if let Err(error) = findmyphone.ring(&node.plugin_sender(), &device_id) {
+                            tracing::warn!("could not ring {device_id}: {error}");
+                        }
                     }
                     Action::ForgetDevice(device_id) => {
                         tracing::info!("forgetting {device_id}");

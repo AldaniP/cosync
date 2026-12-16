@@ -16,6 +16,7 @@ use jni::EnvUnowned;
 use crate::device::DeviceType;
 use crate::node::{Node, NodeConfig, NodeEvent};
 use crate::plugin::clipboard::{ClipboardAccess, ClipboardPlugin, CLIPBOARD_SET};
+use crate::plugin::findmyphone::{FindMyPhoneEvent, FindMyPhonePlugin};
 use crate::plugin::notification::{NotificationEvent, NotificationPayload, NotificationPlugin};
 use crate::plugin::share::{ShareEvent, SharePlugin};
 use crate::protocol::Packet;
@@ -145,6 +146,7 @@ struct AndroidNodeState {
     events_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<NodeEvent>>>,
     share_rx: Mutex<Option<tokio::sync::broadcast::Receiver<ShareEvent>>>,
     notification_rx: Mutex<Option<tokio::sync::broadcast::Receiver<NotificationEvent>>>,
+    findmyphone_rx: Mutex<Option<tokio::sync::broadcast::Receiver<FindMyPhoneEvent>>>,
     last_polled_clipboard_ver: Mutex<u64>,
     /// Answers a pairing that is waiting for the user.
     pairing: Mutex<Option<tokio::sync::oneshot::Sender<bool>>>,
@@ -193,6 +195,9 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
             let notification = NotificationPlugin::new();
             let notification_rx = notification.subscribe();
 
+            let findmyphone = FindMyPhonePlugin::new();
+            let findmyphone_rx = findmyphone.subscribe();
+
             let config = NodeConfig {
                 name: name_str,
                 device_type: DeviceType::Phone,
@@ -209,7 +214,8 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
                 let builder = Node::builder(config)
                     .plugin(Box::new(ClipboardPlugin::new(clipboard_clone)))
                     .plugin(Box::new(share_clone))
-                    .plugin(Box::new(notification_clone));
+                    .plugin(Box::new(notification_clone))
+                    .plugin(Box::new(findmyphone));
                 let mut started = builder.start().await.ok()?;
                 let events = started.take_events()?;
                 Some((started, events))
@@ -227,6 +233,7 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
                 events_rx: Mutex::new(Some(events_rx)),
                 share_rx: Mutex::new(Some(share_rx)),
                 notification_rx: Mutex::new(Some(notification_rx)),
+                findmyphone_rx: Mutex::new(Some(findmyphone_rx)),
                 last_polled_clipboard_ver: Mutex::new(0),
                 pairing: Mutex::new(None),
                 pairing_events: Mutex::new(std::collections::VecDeque::new()),
@@ -523,7 +530,22 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePollEvent<'cal
             }
         }
 
-        // 2. Check ShareEvent
+        // 2. Check FindMyPhoneEvent
+        if let Ok(mut lock) = state.findmyphone_rx.lock() {
+            if let Some(rx) = lock.as_mut() {
+                if let Ok(event) = rx.try_recv() {
+                    let msg = match event {
+                        FindMyPhoneEvent::Ring { device_id } => {
+                            format!("FIND_MY_PHONE|{device_id}")
+                        }
+                    };
+                    let jstr = JString::from_str(env, msg)?;
+                    return Ok(jstr.into_raw());
+                }
+            }
+        }
+
+        // 3. Check ShareEvent
         if let Ok(mut lock) = state.share_rx.lock() {
             if let Some(rx) = lock.as_mut() {
                 if let Ok(share_event) = rx.try_recv() {

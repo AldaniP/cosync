@@ -9,6 +9,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.os.Build
 import android.os.Environment
 import android.os.IBinder
@@ -36,6 +39,7 @@ class CoSyncService : Service() {
     @Volatile private var isInitialized = false
     @Volatile private var initDeferred = CompletableDeferred<Boolean>()
     private var pollingJob: Job? = null
+    private var ringtone: Ringtone? = null
 
     companion object {
         const val CHANNEL_ID = "cosync_service_channel"
@@ -351,6 +355,10 @@ class CoSyncService : Service() {
                 }
                 CoSyncStatus.devices(devices)
             }
+            "FIND_MY_PHONE" -> {
+                val deviceId = parts.getOrNull(1) ?: ""
+                ringDevice(deviceId)
+            }
             "PAIRING_READY" -> {
                 val sas = parts.getOrNull(1) ?: return
                 val name = parts.getOrNull(2) ?: "Device"
@@ -518,6 +526,43 @@ class CoSyncService : Service() {
             String(bytes, Charsets.UTF_8)
         } catch (_: NumberFormatException) {
             hex
+        }
+    }
+
+    /**
+     * Makes the phone ring for a few seconds, because another device asked.
+     *
+     * The alarm stream is used so it is audible even when the media volume
+     * is low, and it stops by itself so a lost phone does not ring forever.
+     */
+    private fun ringDevice(deviceId: String) {
+        serviceScope.launch(Dispatchers.Main) {
+            try {
+                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                val tone = RingtoneManager.getRingtone(this@CoSyncService, uri)
+                tone.audioAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+
+                ringtone?.stop()
+                tone.play()
+                ringtone = tone
+
+                showToastNotification(
+                    "Find my device",
+                    "Ringing because ${deviceId.take(8)} asked"
+                )
+
+                delay(10_000)
+                tone.stop()
+                if (ringtone === tone) {
+                    ringtone = null
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "could not ring", e)
+            }
         }
     }
 

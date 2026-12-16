@@ -48,6 +48,7 @@ object CoSyncNative {
      * (for example "0|com.whatsapp|1|null|10043"), which is the delimiter
      * of these strings.
      * - "DEVICES|<count>|<id>|<hexName>|<type>|<connected>|<paired>..."
+     * - "FIND_MY_PHONE|<deviceId>"
      * - "NOTICE|<message>"
      */
     external fun nativePollEvent(): String
