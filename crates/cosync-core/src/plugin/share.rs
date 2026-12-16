@@ -237,6 +237,7 @@ impl SharePlugin {
                 .insert_u64("seq", seq)
                 .insert_bytes("data", chunk);
             let packet = Packet::with_body(PacketType::Stream, body);
+            tracing::debug!("sending chunk id={id} seq={seq} len={n}");
             sender.send(target_device_id, packet);
 
             sent_bytes += n as u64;

@@ -76,12 +76,24 @@ pub struct SessionSender {
     counter: u64,
 }
 
+/// How far ahead of the expected counter a frame may arrive.
+///
+/// CoSync publishes every message to two brokers and receives it from both,
+/// so a burst of frames can arrive out of order. A frame that is merely early
+/// must not be thrown away: the counter would then be stuck forever and every
+/// later frame would fail.
+pub const REORDER_WINDOW: u64 = 32;
+
 /// The receiving half of a session.
 #[derive(Debug, Clone)]
 pub struct SessionReceiver {
     key: [u8; 32],
     label: [u8; 4],
     counter: u64,
+    /// Frames that arrived early, waiting for the gap to fill.
+    pending: std::collections::BTreeMap<u64, (crate::protocol::PacketType, Vec<u8>)>,
+    /// Frames that are ready to be handed out, in order.
+    ready: std::collections::VecDeque<(crate::protocol::PacketType, Vec<u8>)>,
 }
 
 impl Session {
@@ -129,6 +141,8 @@ impl Session {
                 key: recv.key,
                 label: recv.label,
                 counter: 0,
+                pending: std::collections::BTreeMap::new(),
+                ready: std::collections::VecDeque::new(),
             },
             file_key,
         }
@@ -195,39 +209,72 @@ impl SessionSender {
 }
 
 impl SessionReceiver {
+    /// Opens a frame.
+    ///
+    /// Returns `Ok(None)` when the frame arrived early and was buffered, or
+    /// when nothing is ready to be handed out yet. The next in-order frame is
+    /// returned by [`SessionReceiver::next_ready`] or by a later call.
+    ///
+    /// A frame is tried against the expected counter and a small window
+    /// ahead. Trying a counter is safe: a frame only authenticates under the
+    /// one it was sealed with, so a wrong guess simply fails.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CryptoError::DecryptionFailed`] when the frame matches no
+    /// counter in the window, which means it is forged, replayed or damaged.
+    pub fn open(
+        &mut self,
+        header: &[u8; HEADER_LEN],
+        ciphertext: &[u8],
+        ptype: crate::protocol::PacketType,
+    ) -> Result<Option<(crate::protocol::PacketType, Vec<u8>)>> {
+        let cipher = ChaCha20Poly1305::new(&Key::from(self.key));
+
+        for offset in 0..REORDER_WINDOW {
+            let counter = self.counter.saturating_add(offset);
+            if self.pending.contains_key(&counter) {
+                continue;
+            }
+
+            let nonce = build_nonce(&self.label, counter);
+            if let Ok(plaintext) = cipher.decrypt(
+                &nonce,
+                Payload {
+                    msg: ciphertext,
+                    aad: header,
+                },
+            ) {
+                self.pending.insert(counter, (ptype, plaintext));
+
+                // Everything that is now in order becomes ready.
+                while let Some(frame) = self.pending.remove(&self.counter) {
+                    self.ready.push_back(frame);
+                    self.counter += 1;
+                }
+
+                return Ok(self.ready.pop_front());
+            }
+        }
+
+        Err(CryptoError::DecryptionFailed)
+    }
+
+    /// The next frame that is ready, if any.
+    pub fn next_ready(&mut self) -> Option<(crate::protocol::PacketType, Vec<u8>)> {
+        self.ready.pop_front()
+    }
+
     /// The key, for diagnostics.
     #[must_use]
     pub fn key(&self) -> [u8; 32] {
         self.key
     }
 
-    /// Opens a frame.
-    ///
-    /// The receive counter advances even when the frame fails to decrypt, so
-    /// that the two sides stay in step and a forged frame cannot be replayed.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CryptoError::DecryptionFailed`] when authentication fails.
-    pub fn open(&mut self, header: &[u8; HEADER_LEN], ciphertext: &[u8]) -> Result<Vec<u8>> {
-        let counter = self.counter;
-        self.counter = self
-            .counter
-            .checked_add(1)
-            .ok_or(CryptoError::CounterExhausted)?;
-
-        let nonce = build_nonce(&self.label, counter);
-        let cipher = ChaCha20Poly1305::new(&Key::from(self.key));
-
-        cipher
-            .decrypt(
-                &nonce,
-                Payload {
-                    msg: ciphertext,
-                    aad: header,
-                },
-            )
-            .map_err(|_| CryptoError::DecryptionFailed)
+    /// The number of frames buffered or ready.
+    #[must_use]
+    pub fn buffered(&self) -> usize {
+        self.pending.len() + self.ready.len()
     }
 }
 
@@ -241,6 +288,7 @@ fn build_nonce(label: &[u8; 4], counter: u64) -> Nonce {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::PacketType;
 
     fn pair() -> (Session, Session) {
         let c2s = [0x11u8; 32];
@@ -261,14 +309,18 @@ mod tests {
         let plaintext = b"hello clipboard";
 
         let sealed = client_send.seal(&header, plaintext).expect("seals");
-        let opened = server_recv.open(&header, &sealed).expect("opens");
+        let opened = server_recv
+            .open(&header, &sealed, PacketType::Data)
+            .expect("opens");
 
-        assert_eq!(opened, plaintext);
+        assert_eq!(opened.map(|(_, body)| body), Some(plaintext.to_vec()));
 
         // And the other direction.
         let sealed = server_send.seal(&header, plaintext).expect("seals");
-        let opened = client_recv.open(&header, &sealed).expect("opens");
-        assert_eq!(opened, plaintext);
+        let opened = client_recv
+            .open(&header, &sealed, PacketType::Data)
+            .expect("opens");
+        assert_eq!(opened.map(|(_, body)| body), Some(plaintext.to_vec()));
     }
 
     #[test]
@@ -294,7 +346,7 @@ mod tests {
         sealed[last] ^= 0x01;
 
         assert_eq!(
-            server_recv.open(&header, &sealed),
+            server_recv.open(&header, &sealed, PacketType::Data),
             Err(CryptoError::DecryptionFailed)
         );
     }
@@ -310,7 +362,7 @@ mod tests {
         let mut tampered = header;
         tampered[5] = 0xFF;
         assert_eq!(
-            server_recv.open(&tampered, &sealed),
+            server_recv.open(&tampered, &sealed, PacketType::Data),
             Err(CryptoError::DecryptionFailed)
         );
     }
@@ -323,10 +375,10 @@ mod tests {
         let header = [0x01u8; HEADER_LEN];
         let sealed = client_send.seal(&header, b"once").expect("seals");
 
-        assert!(server_recv.open(&header, &sealed).is_ok());
+        assert!(server_recv.open(&header, &sealed, PacketType::Data).is_ok());
         // The second attempt uses the next counter and must fail.
         assert_eq!(
-            server_recv.open(&header, &sealed),
+            server_recv.open(&header, &sealed, PacketType::Data),
             Err(CryptoError::DecryptionFailed)
         );
     }
@@ -341,7 +393,13 @@ mod tests {
         for index in 0..5u8 {
             let message = vec![index; 4];
             let sealed = client_send.seal(&header, &message).expect("seals");
-            assert_eq!(server_recv.open(&header, &sealed).expect("opens"), message);
+            assert_eq!(
+                server_recv
+                    .open(&header, &sealed, PacketType::Data)
+                    .expect("opens")
+                    .map(|(_, body)| body),
+                Some(message)
+            );
         }
     }
 
@@ -356,9 +414,45 @@ mod tests {
         let other = Session::new(Role::Client, [0x11u8; 32], [0x22u8; 32], [0x33u8; 32]);
         let (_send, mut other_recv) = other.split();
         assert_eq!(
-            other_recv.open(&header, &sealed),
+            other_recv.open(&header, &sealed, PacketType::Data),
             Err(CryptoError::DecryptionFailed)
         );
+    }
+
+    #[test]
+    fn a_frame_that_arrives_early_is_held_back() {
+        let (client, server) = pair();
+        let (mut send, _) = client.split();
+        let (_send, mut recv) = server.split();
+        let header = [0u8; HEADER_LEN];
+
+        let first = send.seal(&header, b"one").expect("seals");
+        let second = send.seal(&header, b"two").expect("seals");
+        let third = send.seal(&header, b"three").expect("seals");
+
+        // The third arrives first. It is buffered, not lost and not an error.
+        assert_eq!(
+            recv.open(&header, &third, PacketType::Data)
+                .expect("buffers"),
+            None
+        );
+
+        // The first fills the start of the gap.
+        let opened = recv
+            .open(&header, &first, PacketType::Data)
+            .expect("opens")
+            .expect("ready");
+        assert_eq!(opened.1, b"one");
+
+        // The second closes it, and the third comes out behind it.
+        let opened = recv
+            .open(&header, &second, PacketType::Data)
+            .expect("opens")
+            .expect("ready");
+        assert_eq!(opened.1, b"two");
+
+        let opened = recv.next_ready().expect("the buffered third");
+        assert_eq!(opened.1, b"three");
     }
 
     #[test]

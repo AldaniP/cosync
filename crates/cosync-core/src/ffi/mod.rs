@@ -788,6 +788,7 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeSendFile<'call
             targets
         );
 
+        tracing::debug!("nativeSendFile: starting the transfer");
         let transfer_res = state._runtime.block_on(async move {
             let mut last_id = String::new();
             for target in &targets {

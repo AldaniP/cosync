@@ -450,7 +450,11 @@ impl PairingSession {
         let encoded = frame.encode();
         header.copy_from_slice(&encoded[..HEADER_LEN]);
 
-        let plaintext = receiver.open(&header, frame.body())?;
+        let Some((_ptype, plaintext)) = receiver.open(&header, frame.body(), frame.ptype())? else {
+            // Arrived early and was buffered.
+            return Ok(PairingStep::Nothing);
+        };
+
         let mut peer = PairingPeer::from_body(&Body::decode(&plaintext)?)?;
 
         let peer_id = self

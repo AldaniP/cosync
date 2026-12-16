@@ -7,6 +7,7 @@ use cosync_core::crypto::{
     short_auth_string, CryptoError, DeviceIdentity, Handshake, PinnedPeer, Role,
 };
 use cosync_core::protocol::frame::HEADER_LEN;
+use cosync_core::protocol::PacketType;
 
 /// Runs a complete handshake and returns both sessions plus the transcripts.
 fn handshake(seed_a: [u8; 32], seed_b: [u8; 32], pin: Option<PinnedPeer>) -> HandshakeOutcome {
@@ -106,13 +107,19 @@ fn encrypted_frames_travel_in_both_directions() {
     let message = b"clipboard contents";
 
     let sealed = send_a.seal(&header, message).expect("seals");
-    let opened = recv_b.open(&header, &sealed).expect("opens");
-    assert_eq!(opened, message);
+    let opened = recv_b
+        .open(&header, &sealed, PacketType::Data)
+        .expect("opens")
+        .map(|(_, body)| body);
+    assert_eq!(opened, Some(message.to_vec()));
 
     let reply = b"and back again";
     let sealed = send_b.seal(&header, reply).expect("seals");
-    let opened = recv_a.open(&header, &sealed).expect("opens");
-    assert_eq!(opened, reply);
+    let opened = recv_a
+        .open(&header, &sealed, PacketType::Data)
+        .expect("opens")
+        .map(|(_, body)| body);
+    assert_eq!(opened, Some(reply.to_vec()));
 }
 
 #[test]
@@ -133,7 +140,7 @@ fn a_third_party_cannot_join_the_session() {
     let header = [0u8; HEADER_LEN];
     let forged = impostor_send.seal(&header, b"forged").expect("seals");
     assert!(matches!(
-        recv_b.open(&header, &forged),
+        recv_b.open(&header, &forged, PacketType::Data),
         Err(CryptoError::DecryptionFailed)
     ));
 }
@@ -154,7 +161,9 @@ fn a_genuine_frame_does_not_open_for_an_impostor() {
     let header = [0u8; HEADER_LEN];
     let genuine = send_a.seal(&header, b"genuine").expect("seals");
 
-    assert!(impostor_recv.open(&header, &genuine).is_err());
+    assert!(impostor_recv
+        .open(&header, &genuine, PacketType::Data)
+        .is_err());
 }
 
 #[test]

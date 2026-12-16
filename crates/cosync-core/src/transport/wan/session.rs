@@ -230,11 +230,15 @@ impl WanSession {
 
         let frame = Frame::decode_exact(payload)?;
         let header = header_of(&frame);
-        let plaintext = receiver.open(&header, frame.body())?;
+
+        let Some((ptype, plaintext)) = receiver.open(&header, frame.body(), frame.ptype())? else {
+            // Arrived early and was buffered.
+            return Ok(None);
+        };
 
         // The body travels encrypted, the type stays in the clear header.
         Ok(Some(Packet::with_body(
-            frame.ptype(),
+            ptype,
             crate::protocol::Body::decode(&plaintext)?,
         )))
     }

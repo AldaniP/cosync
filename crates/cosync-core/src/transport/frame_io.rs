@@ -63,11 +63,20 @@ pub async fn read_sealed(
     session: &mut SessionReceiver,
     buffer: &mut Vec<u8>,
 ) -> Result<(PacketType, Vec<u8>)> {
-    let frame = read_frame(stream, buffer).await?;
-    let header = header_bytes(&frame);
+    loop {
+        // A frame that arrived early is held back until the gap fills, so
+        // there may already be something to hand out.
+        if let Some(ready) = session.next_ready() {
+            return Ok(ready);
+        }
 
-    let plaintext = session.open(&header, frame.body())?;
-    Ok((frame.ptype(), plaintext))
+        let frame = read_frame(stream, buffer).await?;
+        let header = header_bytes(&frame);
+
+        if let Some(ready) = session.open(&header, frame.body(), frame.ptype())? {
+            return Ok(ready);
+        }
+    }
 }
 
 /// Writes one sealed frame.
