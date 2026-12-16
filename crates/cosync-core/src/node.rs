@@ -461,6 +461,15 @@ async fn send_to(
     packet: &Packet,
 ) -> Result<()> {
     let Some(peer) = links.get_mut(device_id) else {
+        // The entry can be dropped when a local link closes, while the relay
+        // session is still alive. Falling back to it keeps the device usable.
+        if let Some(handle) = wan_sessions.get_mut(device_id) {
+            let bytes = handle.session.seal(packet)?;
+            return handle
+                .publisher
+                .publish(&handle.session.publish_topic(), bytes);
+        }
+
         return Err(TransportError::Unexpected(format!(
             "{device_id} is not connected"
         )));
@@ -1000,6 +1009,14 @@ async fn run(
                                     }
                                 }
                             }
+                        }
+
+                        // A message that just arrived proves the session is
+                        // usable. The entry may have been dropped when a local
+                        // link closed, so it is restored, not only created on
+                        // the first transition.
+                        if handle.session.is_established() {
+                            links.entry(wan_device_id.clone()).or_default().wan = true;
                         }
 
                         // The peer has been found: the relay link becomes
