@@ -117,8 +117,6 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
 
     let mut devices: Vec<cosync_core::node::DeviceEntry> = Vec::new();
     let mut pending_pairings: Vec<(String, String)> = Vec::new();
-    // The notification a reply would go to.
-    let mut last_notification: Option<(String, String)> = None;
     let mut share_rx_active = true;
     let mut notif_rx_active = true;
 
@@ -182,13 +180,6 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                                 "notification received from peer={device_id} app={}",
                                 notif.app_name
                             );
-                            // Only a notification that can take a reply is worth
-                            // remembering: a messaging app posts its message
-                            // notification and then a group summary, and the
-                            // summary arrives last but cannot be replied to.
-                            if notif.can_reply {
-                                last_notification = Some((device_id.clone(), notif.id.clone()));
-                            }
                             let title = format!("{}: {}", notif.app_name, notif.title);
                             let subtitle = notif.conversation_title.as_deref().unwrap_or("");
                             let full_body = if subtitle.is_empty() {
@@ -312,24 +303,6 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                             status: String::new(),
                         });
                     }
-                    Action::ReplyToLastNotification => {
-                        let Some((device_id, id)) = last_notification.clone() else {
-                            show_notification("CoSync", "No notification to reply to yet");
-                            continue;
-                        };
-
-                        let notification = notification.clone();
-                        let plugin_sender = node.plugin_sender();
-                        tokio::task::spawn_blocking(move || {
-                            let Some(text) = ask_for_reply() else {
-                                return;
-                            };
-                            match notification.send_reply(&plugin_sender, &device_id, &id, &text) {
-                                Ok(()) => tracing::info!("reply sent to {device_id}"),
-                                Err(error) => tracing::warn!("could not send the reply: {error}"),
-                            }
-                        });
-                    }
                     Action::ForgetDevice(device_id) => {
                         tracing::info!("forgetting {device_id}");
                         if let Err(error) = node.forget_device(&device_id) {
@@ -437,26 +410,6 @@ async fn pair_with_code(show_code: bool) -> Result<()> {
     menu::publish(state);
 
     Ok(())
-}
-
-/// Asks the user for the reply text.
-#[cfg(target_os = "macos")]
-fn ask_for_reply() -> Option<String> {
-    let script = r#"display dialog "Reply to the last notification:" default answer "" with title "CoSync" buttons {"Cancel", "Send"} default button "Send""#;
-    let output = std::process::Command::new("osascript")
-        .arg("-e")
-        .arg(script)
-        .output()
-        .ok()?;
-
-    let text = String::from_utf8_lossy(&output.stdout);
-    let reply = text.split("text returned:").nth(1)?.trim().to_owned();
-
-    if reply.is_empty() {
-        None
-    } else {
-        Some(reply)
-    }
 }
 
 /// Asks the user for the pairing code.
