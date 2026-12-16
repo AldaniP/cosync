@@ -391,7 +391,7 @@ class CoSyncService : Service() {
                     }
 
                     if (session != null) {
-                        val metadata = session.controller.metadata
+                        val metadata = session.metadata
                         val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: ""
                         val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: ""
                         val album = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: ""
