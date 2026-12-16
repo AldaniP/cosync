@@ -1,11 +1,9 @@
 package com.cosync.android
 
 import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.admin.DevicePolicyManager
-import android.app.Notification
-import android.app.admin.DevicePolicyManagerChannel
-import android.app.Notification
-import android.app.admin.DevicePolicyManagerManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.ClipData
@@ -13,7 +11,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.ComponentName
 import android.content.Intent
-import android.content.ComponentName
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.media.AudioAttributes
