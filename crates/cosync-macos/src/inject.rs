@@ -58,6 +58,7 @@ unsafe extern "C" {
         unicode_string: *const u16,
     );
     fn CGEventPost(tap: u32, event: CGEventRef);
+    fn CGWarpMouseCursorPosition(new_cursor_position: CGPoint) -> i32;
     fn CFRelease(cf: *const c_void);
     fn AXIsProcessTrusted() -> bool;
 }
@@ -101,8 +102,15 @@ pub fn move_pointer(dx: f64, dy: f64) {
         y: current.y + dy,
     };
 
-    // SAFETY: the event is created, posted and released here.
+    // SAFETY: the event is created, posted and released here. Warping moves
+    // the cursor itself, and the event tells the applications about it.
     unsafe {
+        // Warping is what actually moves the cursor; the event below only
+        // tells the applications about it.
+        if CGWarpMouseCursorPosition(target) != 0 {
+            return;
+        }
+
         let event =
             CGEventCreateMouseEvent(std::ptr::null(), MOUSE_MOVED, target, MOUSE_BUTTON_LEFT);
         if !event.is_null() {
@@ -186,6 +194,29 @@ mod tests {
         assert_eq!(RIGHT_MOUSE_UP, 4);
         assert_eq!(MOUSE_MOVED, 5);
         assert_eq!(HID_EVENT_TAP, 0);
+    }
+
+    #[test]
+    fn moving_the_pointer_moves_it() {
+        // Posting events needs the Accessibility permission. When the test
+        // process does not have it, the move is silently ignored, so the
+        // check is skipped instead of failing for the wrong reason.
+        if !is_trusted() {
+            eprintln!("skipped: the Accessibility permission is not granted");
+            return;
+        }
+
+        let before = location();
+        move_pointer(40.0, 40.0);
+        let after = location();
+
+        // Put it back where it was.
+        move_pointer(before.x - after.x, before.y - after.y);
+
+        assert!(
+            (after.x - before.x).abs() >= 1.0 || (after.y - before.y).abs() >= 1.0,
+            "the pointer did not move: {before:?} -> {after:?}"
+        );
     }
 
     #[test]
