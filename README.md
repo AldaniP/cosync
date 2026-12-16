@@ -32,7 +32,11 @@ macOS (menu bar)  <---- E2E encrypted session ---->  Android (Kotlin shell)
 | M4 | WAN transport (MQTT relay, LAN to WAN failover) | done |
 | M5 | Android shell (JNI, tile, share sheet) | done |
 | M6 | Notification plugin (mirror + reply) | done |
-| M7 | Packaging, ad-hoc signing, size budget, in-app updates | in progress |
+| M7 | Packaging, ad-hoc signing, size budget, in-app updates | done |
+
+Everything is implemented, and the release workflow builds the macOS bundle
+and the Android APK for every `v*` tag. Received files are stored in
+`Downloads/cosystem` on both platforms.
 
 See [`PLAN.md`](PLAN.md) for the full design and [`AGENTS.md`](AGENTS.md) for
 the engineering rules this repository follows.
@@ -87,9 +91,17 @@ kilobytes and the dependency set at three crates.
 ## Trying it out
 
 ```sh
-make demo    # two nodes on the local network
-make wan-demo  # the same two nodes, with the local network switched off
+make demo              # two nodes on the local network
+make wan-demo          # the same two nodes, with the local network switched off
+make share-demo        # a file transfer, with SHA-256 verification
+make pair-demo         # pairing over the relay with a 16 character code
+make management-demo   # received files land in ~/Downloads/cosystem,
+                       # and a forgotten device has to pair again
+make restart-demo      # a relay link recovers when one side restarts
 ```
+
+The demos that start nodes on this machine need the menu bar app to be closed
+first, otherwise it joins the same session.
 
 `make demo` starts two nodes on one machine, has them find each other, pair,
 and pass a clipboard value across in both directions. The clipboard is a file,
@@ -100,6 +112,17 @@ restarts them with the local network switched off. They find each other
 through a public MQTT broker, and the value still crosses encrypted. The
 broker sees a topic name it cannot link to a device and a payload it cannot
 read.
+
+The apps on top of the same core:
+
+- macOS: a menu bar app (`cosync-macos`). It lists every device that is
+  connected or was paired before, with a submenu to send the clipboard or a
+  file, or to forget the device.
+- Android: a thin Kotlin shell around the same core (`android/`), with the
+  device list, pairing by code in both directions, and share targets.
+
+A device is paired once (on the same network, or with a code from anywhere),
+and from then on it is recognised everywhere.
 
 ## Android signing
 
