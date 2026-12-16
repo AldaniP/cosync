@@ -687,7 +687,7 @@ class CoSyncService : Service() {
         val notif = NotificationCompat.Builder(this, PAIRING_CHANNEL_ID)
             .setContentTitle("Find my device")
             .setContentText("Ringing because ${deviceId.take(8)} asked")
-            .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
+            .setSmallIcon(R.drawable.ic_cosync)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOngoing(true)
             .addAction(android.R.drawable.ic_media_pause, "Stop", stopPending)
@@ -737,7 +737,9 @@ class CoSyncService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("CoSync")
             .setContentText(status)
-            .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+            // Our own mark, not a system upload icon: this notification
+            // only says that CoSync is running.
+            .setSmallIcon(R.drawable.ic_cosync)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -793,7 +795,7 @@ class CoSyncService : Service() {
         val notif = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(message)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setSmallIcon(R.drawable.ic_cosync)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .build()

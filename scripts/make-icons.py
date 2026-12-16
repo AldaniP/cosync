@@ -186,6 +186,29 @@ def render_full(size: int, shape: str) -> Image.Image:
     return icon.resize((size, size), Image.LANCZOS)
 
 
+def render_notification(size: int) -> Image.Image:
+    """The status bar icon: the ring alone, white on transparent.
+
+    Android shows a small icon as a silhouette, so it has to be a mask:
+    everything that is not transparent is painted in the system's colour.
+    """
+    big = size * SUPERSAMPLE
+    scale = big / GRID
+
+    icon = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    icon.alpha_composite(
+        ring(
+            big,
+            RING_CENTER * scale,
+            RING_RADIUS * 0.85 * scale,
+            RING_WIDTH * 0.9 * scale,
+            scale,
+        )
+    )
+
+    return icon.resize((size, size), Image.LANCZOS)
+
+
 def render_foreground(size: int) -> Image.Image:
     """The Android adaptive foreground: the ring alone, inside the safe zone.
 
@@ -261,6 +284,17 @@ def main() -> int:
     }
     for density, size in foreground.items():
         save(render_foreground(size), res / f"mipmap-{density}/ic_launcher_foreground.png")
+
+    # The status bar icon, which Android paints as a silhouette.
+    status_bar = {
+        "mdpi": 24,
+        "hdpi": 36,
+        "xhdpi": 48,
+        "xxhdpi": 72,
+        "xxxhdpi": 96,
+    }
+    for density, size in status_bar.items():
+        save(render_notification(size), res / f"drawable-{density}/ic_cosync.png")
 
     return 0
 
