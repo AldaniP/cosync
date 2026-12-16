@@ -132,6 +132,10 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
     // What each device is playing, as the menu shows it.
     let mut media_labels: Vec<(String, String)> = Vec::new();
 
+    // What this Mac is playing, reported to the phones.
+    let mut mac_media: Option<cosync_core::plugin::media::NowPlaying> = None;
+    let mut mac_media_tick = tokio::time::interval(std::time::Duration::from_secs(5));
+
     // The last battery each device reported, as the menu shows it.
     let mut batteries: Vec<(String, String)> = Vec::new();
 
@@ -161,6 +165,25 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
 
     loop {
         tokio::select! {
+            _ = mac_media_tick.tick() => {
+                // Reading the player runs osascript, which must not block the
+                // runtime, so it happens on a blocking thread.
+                let played = tokio::task::spawn_blocking(read_mac_media).await.unwrap_or(None);
+
+                if played != mac_media {
+                    mac_media = played.clone();
+
+                    if let Some(now_playing) = played {
+                        let sender = node.plugin_sender();
+                        for peer in node.peers() {
+                            if let Err(error) = media.send_info(&sender, &peer.device_id, &now_playing) {
+                                tracing::warn!("could not report the media: {error}");
+                            }
+                        }
+                    }
+                }
+            }
+
             share_res = share_rx.recv(), if share_rx_active => {
                 match share_res {
                     Ok(share_event) => match share_event {
@@ -319,6 +342,7 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                     }
                     Ok(cosync_core::plugin::media::MediaEvent::Command { device_id, command }) => {
                         tracing::info!("{device_id} asked for {command:?}");
+                        run_media_command(command);
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
                         tracing::warn!("media event stream lagged by {missed} events");
@@ -815,6 +839,81 @@ fn now_millis() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// Runs an AppleScript and returns its output.
+#[cfg(target_os = "macos")]
+fn run_applescript(script: &str) -> Option<String> {
+    let output = std::process::Command::new("osascript")
+        .arg("-e")
+        .arg(script)
+        .output()
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// Runs a media command on whichever player is running.
+#[cfg(target_os = "macos")]
+fn run_media_command(command: cosync_core::plugin::media::MediaCommand) {
+    use cosync_core::plugin::media::MediaCommand;
+
+    let verb = match command {
+        MediaCommand::Play | MediaCommand::Pause => "playpause",
+        MediaCommand::Next => "next track",
+        MediaCommand::Previous => "previous track",
+        MediaCommand::Stop => "stop",
+    };
+
+    // Both players are supported; the one that runs takes the command.
+    let script = format!(
+        r#"if application "Music" is running then
+    tell application "Music" to {verb}
+else if application "Spotify" is running then
+    tell application "Spotify" to {verb}
+end if"#
+    );
+
+    let _ = run_applescript(&script);
+}
+
+/// What the Mac is playing, if anything.
+#[cfg(target_os = "macos")]
+fn read_mac_media() -> Option<cosync_core::plugin::media::NowPlaying> {
+    let script = r#"set out to ""
+if application "Music" is running then
+    tell application "Music"
+        if player state is not stopped then
+            set out to (name of current track) & "|" & (artist of current track) & "|" & (album of current track) & "|" & ((player state is playing) as text)
+        end if
+    end tell
+else if application "Spotify" is running then
+    tell application "Spotify"
+        if player state is not stopped then
+            set out to (name of current track) & "|" & (artist of current track) & "|" & (album of current track) & "|" & ((player state is playing) as text)
+        end if
+    end tell
+end if
+return out"#;
+
+    let output = run_applescript(script)?;
+    if output.is_empty() {
+        return None;
+    }
+
+    let mut parts = output.split('|');
+    Some(cosync_core::plugin::media::NowPlaying {
+        title: parts.next().unwrap_or_default().to_owned(),
+        artist: parts.next().unwrap_or_default().to_owned(),
+        album: parts.next().unwrap_or_default().to_owned(),
+        playing: parts.next().unwrap_or_default() == "true",
+        position_ms: 0,
+        duration_ms: 0,
+    })
 }
 
 /// The name of a device, if it is known.

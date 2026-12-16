@@ -476,6 +476,17 @@ class CoSyncService : Service() {
             "LOCK" -> {
                 lockDevice()
             }
+            "MEDIA_INFO" -> {
+                val title = parts.getOrNull(2) ?: ""
+                val artist = parts.getOrNull(3) ?: ""
+                val playing = parts.getOrNull(4) == "true"
+                val label = if (title.isEmpty()) {
+                    null
+                } else {
+                    (if (playing) "▶ " else "⏸ ") + if (artist.isEmpty()) title else "$artist - $title"
+                }
+                CoSyncStatus.mediaInfo(label)
+            }
             "MEDIA_COMMAND" -> {
                 val command = parts.getOrNull(2) ?: return
                 val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager

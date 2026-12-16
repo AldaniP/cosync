@@ -27,7 +27,9 @@ data class CoSyncState(
     /** True when the code comes from a pairing over the relay, not from a LAN link. */
     val codePairing: Boolean,
     /** The devices that are connected or were paired. */
-    val devices: List<DeviceRow>
+    val devices: List<DeviceRow>,
+    /** What the Mac is playing, when it said so. */
+    val media: String? = null
 )
 
 object CoSyncStatus {
@@ -97,6 +99,12 @@ object CoSyncStatus {
     @Synchronized
     fun note(message: String) {
         state = state.copy(text = message)
+    }
+
+    /** Records what the Mac is playing. */
+    @Synchronized
+    fun mediaInfo(label: String?) {
+        state = state.copy(media = label)
     }
 
     /** Replaces the device list. */

@@ -45,6 +45,7 @@ class MainActivity : AppCompatActivity() {
     private val uiHandler = Handler(Looper.getMainLooper())
     private var statusView: TextView? = null
     private var deviceIdView: TextView? = null
+    private var mediaView: TextView? = null
     private var deviceList: LinearLayout? = null
     private var pairingDialog: AlertDialog? = null
 
@@ -117,6 +118,7 @@ class MainActivity : AppCompatActivity() {
         deviceList = findViewById(R.id.deviceList)
         val btnSendClipboard = findViewById<Button>(R.id.btnSendClipboard)
         val touchpad = findViewById<View>(R.id.touchpad)
+        mediaView = findViewById(R.id.mediaNow)
         val btnRightClick = findViewById<Button>(R.id.btnRightClick)
         val inputText = findViewById<EditText>(R.id.inputText)
         val btnSendText = findViewById<Button>(R.id.btnSendText)
@@ -240,6 +242,15 @@ class MainActivity : AppCompatActivity() {
                 else -> false
             }
         }
+
+        // The media buttons drive the Mac's player.
+        fun sendMedia(command: String) {
+            val device = CoSyncStatus.state.devices.firstOrNull { it.connected } ?: return
+            CoSyncNative.nativeSendMediaCommand(device.deviceId, command)
+        }
+        findViewById<Button>(R.id.btnMediaPrevious).setOnClickListener { sendMedia("previous") }
+        findViewById<Button>(R.id.btnMediaPlayPause).setOnClickListener { sendMedia("play") }
+        findViewById<Button>(R.id.btnMediaNext).setOnClickListener { sendMedia("next") }
 
         btnRightClick.setOnClickListener {
             CoSyncNative.nativeSendInputClick(1)
@@ -369,6 +380,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showStatus() {
         val state = CoSyncStatus.state
+        mediaView?.text = state.media ?: "Nothing playing"
 
         // The node starts in the background, so the identifier is often not
         // ready when the screen opens. It is picked up as soon as it is.
