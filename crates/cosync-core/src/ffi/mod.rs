@@ -22,6 +22,14 @@ use crate::protocol::Packet;
 use crate::store::load_or_create;
 use crate::transport::error::Result;
 
+/// Lowercase hexadecimal.
+///
+/// Used for values that may contain `|`, the field delimiter of the event
+/// strings. A notification id does: `0|com.whatsapp|1|null|10043`.
+fn hex_encode(value: &str) -> String {
+    value.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
 /// A log writer for Android.
 ///
 /// The core logs through `tracing`, and a phone has no terminal: the output
@@ -562,7 +570,7 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePollEvent<'cal
                             let conv = notification.conversation_title.unwrap_or_default();
                             format!(
                                 "NOTIFICATION_POSTED|{device_id}|{}|{}|{}|{}|{}|{}|{}|{conv}",
-                                notification.id,
+                                hex_encode(&notification.id),
                                 notification.package_name,
                                 notification.app_name,
                                 notification.title,
@@ -572,10 +580,14 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePollEvent<'cal
                             )
                         }
                         NotificationEvent::Dismissed { device_id, id } => {
-                            format!("NOTIFICATION_DISMISSED|{device_id}|{id}")
+                            format!("NOTIFICATION_DISMISSED|{device_id}|{}", hex_encode(&id))
                         }
                         NotificationEvent::ReplyReceived { device_id, reply } => {
-                            format!("NOTIFICATION_REPLY|{device_id}|{}|{}", reply.id, reply.text)
+                            format!(
+                                "NOTIFICATION_REPLY|{device_id}|{}|{}",
+                                hex_encode(&reply.id),
+                                reply.text
+                            )
                         }
                     };
                     if !msg.is_empty() {

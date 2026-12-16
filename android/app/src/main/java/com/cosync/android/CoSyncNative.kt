@@ -40,9 +40,13 @@ object CoSyncNative {
      * - "SHARE_RECEIVED|<kind>|<name>|<pathOrContent>|<size>"
      * - "SHARE_COMPLETED|<id>"
      * - "SHARE_FAILED|<id>|<error>"
-     * - "NOTIFICATION_POSTED|<deviceId>|<id>|<pkg>|<app>|<title>|<text>|<timestamp>|<canReply>|<convTitle>"
-     * - "NOTIFICATION_DISMISSED|<deviceId>|<id>"
-     * - "NOTIFICATION_REPLY|<deviceId>|<id>|<text>"
+     * - "NOTIFICATION_POSTED|<deviceId>|<hexId>|<pkg>|<app>|<title>|<text>|<timestamp>|<canReply>|<convTitle>"
+     * - "NOTIFICATION_DISMISSED|<deviceId>|<hexId>"
+     * - "NOTIFICATION_REPLY|<deviceId>|<hexId>|<text>"
+     *
+     * The notification id is hex encoded because it contains '|' itself
+     * (for example "0|com.whatsapp|1|null|10043"), which is the delimiter
+     * of these strings.
      * - "DEVICES|<count>|<id>|<hexName>|<type>|<connected>|<paired>..."
      * - "NOTICE|<message>"
      */

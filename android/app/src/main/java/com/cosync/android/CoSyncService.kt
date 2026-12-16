@@ -381,7 +381,8 @@ class CoSyncService : Service() {
                 handleShareReceived(kind, name, payload)
             }
             "NOTIFICATION_REPLY" -> {
-                val notifKey = parts.getOrNull(2) ?: return
+                // The id is hex encoded: it contains the '|' delimiter.
+                val notifKey = hexToString(parts.getOrNull(2) ?: return)
                 // Reconstruct replyText in case it contains delimiter characters
                 val replyText = parts.drop(3).joinToString("|")
                 Log.i(TAG, "Executing remote reply to notification $notifKey")
