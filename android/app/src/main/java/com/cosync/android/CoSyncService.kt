@@ -415,6 +415,12 @@ class CoSyncService : Service() {
             "LOCK" -> {
                 lockDevice()
             }
+            "NOTIFICATION_POSTED" -> {
+                val app = parts.getOrNull(4) ?: "Device"
+                val title = hexToString(parts.getOrNull(5) ?: "")
+                val text = hexToString(parts.getOrNull(6) ?: "")
+                showToastNotification("$app: $title", text)
+            }
             "PING" -> {
                 val deviceId = parts.getOrNull(1) ?: ""
                 val message = parts.drop(2).joinToString("|").ifEmpty { "Ping!" }

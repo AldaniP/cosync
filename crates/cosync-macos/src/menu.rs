@@ -40,6 +40,8 @@ pub enum Action {
     PingDevice(String),
     /// Ask a device to lock its screen.
     LockDevice(String),
+    /// Send a notification with some text to a device.
+    SendNotification(String),
     /// Check for application updates.
     CheckForUpdates,
     /// Pair with a device by typing a code.
@@ -73,6 +75,8 @@ const DEVICE_RING: isize = 3;
 const DEVICE_PING: isize = 4;
 /// The offset of "lock device" inside a device's range.
 const DEVICE_LOCK: isize = 5;
+/// The offset of "send notification" inside a device's range.
+const DEVICE_NOTIFY: isize = 6;
 
 /// Set when the user asked the application to stop.
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -197,6 +201,7 @@ define_class!(
                     DEVICE_RING => Action::RingDevice(device.device_id.clone()),
                     DEVICE_PING => Action::PingDevice(device.device_id.clone()),
                     DEVICE_LOCK => Action::LockDevice(device.device_id.clone()),
+                    DEVICE_NOTIFY => Action::SendNotification(device.device_id.clone()),
                     _ => return,
                 }
             } else if (3000..4000).contains(&tag) {
@@ -451,6 +456,11 @@ fn rebuild() {
                 submenu.addItem(&action_item(mtm, "Ring Device", base + DEVICE_RING));
                 submenu.addItem(&action_item(mtm, "Ping Device", base + DEVICE_PING));
                 submenu.addItem(&action_item(mtm, "Lock Device", base + DEVICE_LOCK));
+                submenu.addItem(&action_item(
+                    mtm,
+                    "Send Notification...",
+                    base + DEVICE_NOTIFY,
+                ));
 
                 if let Some((_, label)) = state
                     .batteries

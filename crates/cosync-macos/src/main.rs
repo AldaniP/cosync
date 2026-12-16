@@ -408,6 +408,39 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                             tracing::warn!("could not ring {device_id}: {error}");
                         }
                     }
+                    Action::SendNotification(device_id) => {
+                        let notification = notification.clone();
+                        let plugin_sender = node.plugin_sender();
+
+                        tokio::task::spawn_blocking(move || {
+                            let Some(text) = ask_for_text("Text of the notification:") else {
+                                return;
+                            };
+
+                            let payload = cosync_core::plugin::notification::NotificationPayload {
+                                id: format!("mac-{}", now_millis()),
+                                package_name: "com.cosync.macos".to_owned(),
+                                app_name: "Mac".to_owned(),
+                                title: "CoSync".to_owned(),
+                                text,
+                                timestamp: now_millis(),
+                                can_reply: false,
+                                conversation_title: None,
+                            };
+
+                            match notification.post_notification(
+                                &plugin_sender,
+                                Some(&device_id),
+                                &[],
+                                payload,
+                            ) {
+                                Ok(()) => tracing::info!("notification sent to {device_id}"),
+                                Err(error) => {
+                                    tracing::warn!("could not send the notification: {error}")
+                                }
+                            }
+                        });
+                    }
                     Action::LockDevice(device_id) => {
                         tracing::info!("asking {device_id} to lock");
                         if let Err(error) = lock.request(&node.plugin_sender(), &device_id, true) {
@@ -620,6 +653,39 @@ fn init_logging() {
         .with_target(false)
         .with_max_level(level)
         .try_init();
+}
+
+/// Asks for a line of text.
+#[cfg(target_os = "macos")]
+fn ask_for_text(prompt: &str) -> Option<String> {
+    // The prompt is ours, never a value from the network.
+    let script = format!(
+        r#"display dialog "{prompt}" default answer "" with title "CoSync" buttons {{"Cancel", "Send"}} default button "Send""#
+    );
+
+    let output = std::process::Command::new("osascript")
+        .arg("-e")
+        .arg(script)
+        .output()
+        .ok()?;
+
+    let text = String::from_utf8_lossy(&output.stdout);
+    let value = text.split("text returned:").nth(1)?.trim().to_owned();
+
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+/// Milliseconds since the Unix epoch.
+#[cfg(target_os = "macos")]
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// The name of a device, if it is known.

@@ -729,8 +729,8 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePollEvent<'cal
                                 hex_encode(&notification.id),
                                 notification.package_name,
                                 notification.app_name,
-                                notification.title,
-                                notification.text,
+                                hex_encode(&notification.title),
+                                hex_encode(&notification.text),
                                 notification.timestamp,
                                 if notification.can_reply { 1 } else { 0 }
                             )
