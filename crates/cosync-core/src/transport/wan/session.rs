@@ -21,6 +21,13 @@ use std::collections::VecDeque;
 /// The bytes that start a hello.
 pub const HELLO_MAGIC: [u8; 2] = *b"CH";
 
+/// How many repeated hellos the smaller side waits before it adopts a new one.
+///
+/// The larger side adopts at once. The smaller one waits, so that the two
+/// cannot keep answering each other's fresh hellos, but it must not wait
+/// forever in case the larger side was the one that restarted.
+pub const ADOPT_AFTER: u32 = 3;
+
 /// A session with a peer across the relay.
 #[derive(Debug)]
 pub struct WanSession {
@@ -45,6 +52,9 @@ pub struct WanSession {
     capabilities_out: Vec<String>,
     /// Set when an established session was replaced by a fresh handshake.
     restarted: bool,
+    /// The new salt that is being waited out, and for how long.
+    pending_salt: Option<Vec<u8>>,
+    pending_count: u32,
 }
 
 impl WanSession {
@@ -81,6 +91,8 @@ impl WanSession {
             capabilities_in,
             capabilities_out,
             restarted: false,
+            pending_salt: None,
+            pending_count: 0,
         })
     }
 
@@ -215,14 +227,11 @@ impl WanSession {
     /// Returns an error when the message cannot be understood.
     pub fn handle(&mut self, payload: &[u8]) -> Result<Option<Packet>> {
         // A message that was already handled is a copy from another broker.
+        //
+        // A hello is exempt: it costs no counter, and a repeated hello is
+        // meaningful, because the side that did not restart counts the
+        // repeats before it adopts one.
         let fingerprint = fingerprint_of(payload);
-        if self.recent.contains(&fingerprint) {
-            return Ok(None);
-        }
-        self.recent.push_back(fingerprint);
-        while self.recent.len() > 32 {
-            self.recent.pop_front();
-        }
 
         if payload.starts_with(&HELLO_MAGIC) {
             let wire = &payload[HELLO_MAGIC.len()..];
@@ -244,7 +253,35 @@ impl WanSession {
             // never work again, so a fresh handshake is started from the new
             // hello. The peer is not established yet, so it will accept the
             // hello we send next and both sides end up with the same keys.
+            //
+            // Only one side may adopt at a time, or the two would keep
+            // answering each other's fresh hellos. The side with the larger
+            // identifier adopts at once; the other one waits a few hellos, so
+            // a restarted peer that merely repeats its hello does not make it
+            // adopt too early.
             if self.sender.is_some() {
+                let i_adopt = self.my_device_id.as_str() > self.peer_device_id.as_str();
+
+                if !i_adopt {
+                    if self.pending_salt.as_ref() == Some(&salt) {
+                        self.pending_count += 1;
+                    } else {
+                        self.pending_salt = Some(salt.clone());
+                        self.pending_count = 1;
+                    }
+
+                    if self.pending_count < ADOPT_AFTER {
+                        tracing::debug!(
+                            "a new hello from the peer, waiting ({}/{ADOPT_AFTER})",
+                            self.pending_count
+                        );
+                        return Ok(None);
+                    }
+                }
+
+                self.pending_salt = None;
+                self.pending_count = 0;
+
                 self.handshake = WanHandshake::new(
                     self.pair_secret,
                     &self.my_device_id,
@@ -278,6 +315,15 @@ impl WanSession {
             }
 
             return Ok(None);
+        }
+
+        // The same frame arrives once per broker.
+        if self.recent.contains(&fingerprint) {
+            return Ok(None);
+        }
+        self.recent.push_back(fingerprint);
+        while self.recent.len() > 32 {
+            self.recent.pop_front();
         }
 
         let Some(receiver) = self.receiver.as_mut() else {
@@ -430,36 +476,43 @@ mod tests {
         assert!(client.handle(&hello).is_err());
     }
 
-    #[test]
-    fn a_restarted_peer_is_adopted() {
-        // Two sessions that are up and running.
-        let mut pair = sessions();
-        let client_hello = pair.0.hello().expect("hello");
-        let server_hello = pair.1.hello().expect("hello");
-        pair.0.handle(&server_hello).expect("handles");
-        pair.1.handle(&client_hello).expect("handles");
-
-        let (mut client, server) = pair;
+    /// Brings a pair of sessions up and returns them.
+    fn established_pair() -> (WanSession, WanSession) {
+        let (mut client, mut server) = sessions();
+        let client_hello = client.hello().expect("hello");
+        let server_hello = server.hello().expect("hello");
+        client.handle(&server_hello).expect("handles");
+        server.handle(&client_hello).expect("handles");
         assert!(client.is_established());
         assert!(server.is_established());
+        (client, server)
+    }
 
-        // The server is restarted: a brand new session, with a new ephemeral key.
+    #[test]
+    fn a_restarted_larger_peer_is_adopted_by_the_smaller_one() {
+        // "aaaa" is the smaller side, "zzzz" the larger one, and the larger
+        // one restarted. The smaller one waits a few hellos before it adopts.
+        let (mut client, _server) = established_pair();
+
         let mut restarted =
             WanSession::new(secret(), "zzzz", "aaaa", "Alpha", Vec::new(), Vec::new())
                 .expect("session");
+        let hello = restarted.hello().expect("hello");
 
-        let restarted_hello = restarted.hello().expect("hello");
+        for round in 1..ADOPT_AFTER {
+            client.handle(&hello).expect("handles");
+            assert!(!client.take_restarted(), "adopted at round {round}");
+        }
 
-        // The client notices that the hello is a new one and starts over.
-        client.handle(&restarted_hello).expect("handles");
-        assert!(client.take_restarted(), "the client should have adopted it");
+        client.handle(&hello).expect("handles");
+        assert!(client.take_restarted(), "should adopt at the last round");
 
-        // Its fresh hello is what the restarted peer needs to finish.
+        // The fresh hello is what the restarted peer needs to finish.
         let reply = client.hello().expect("hello");
         restarted.handle(&reply).expect("handles");
         assert!(restarted.is_established());
 
-        // And the two agree on the keys: a packet crosses.
+        // The two agree on the keys: a packet crosses.
         let packet = Packet::data("cosync.ping");
         let sealed = restarted.seal(&packet).expect("seals");
         let received = client.handle(&sealed).expect("handles").expect("a packet");
@@ -467,25 +520,43 @@ mod tests {
     }
 
     #[test]
-    fn a_repeated_hello_does_not_restart_the_session() {
-        // First bring the session up.
-        let (mut client, mut server) = sessions();
-        let client_hello = client.hello().expect("hello");
-        let server_hello = server.hello().expect("hello");
-        client.handle(&server_hello).expect("handles");
-        server.handle(&client_hello).expect("handles");
-        assert!(client.is_established());
+    fn a_restarted_smaller_peer_is_adopted_at_once() {
+        // The larger side ("zzzz") is the one that stays, so it adopts the
+        // smaller side's new hello on the first one.
+        let (_client, mut server) = established_pair();
 
-        let restarted = WanSession::new(secret(), "zzzz", "aaaa", "Alpha", Vec::new(), Vec::new())
-            .expect("session");
-
+        let mut restarted =
+            WanSession::new(secret(), "aaaa", "zzzz", "Beta", Vec::new(), Vec::new())
+                .expect("session");
         let hello = restarted.hello().expect("hello");
-        client.handle(&hello).expect("handles");
-        assert!(client.take_restarted());
+
+        server.handle(&hello).expect("handles");
+        assert!(server.take_restarted(), "the larger side adopts at once");
+
+        let reply = server.hello().expect("hello");
+        restarted.handle(&reply).expect("handles");
+        assert!(restarted.is_established());
+
+        let packet = Packet::data("cosync.ping");
+        let sealed = restarted.seal(&packet).expect("seals");
+        let received = server.handle(&sealed).expect("handles").expect("a packet");
+        assert_eq!(received.ptype(), PacketType::Data);
+    }
+
+    #[test]
+    fn a_repeated_hello_does_not_restart_the_session_twice() {
+        let (_client, mut server) = established_pair();
+
+        let restarted = WanSession::new(secret(), "aaaa", "zzzz", "Beta", Vec::new(), Vec::new())
+            .expect("session");
+        let hello = restarted.hello().expect("hello");
+
+        server.handle(&hello).expect("handles");
+        assert!(server.take_restarted());
 
         // The same hello again, as the peer repeats it: nothing happens.
-        client.handle(&hello).expect("handles");
-        assert!(!client.take_restarted());
+        server.handle(&hello).expect("handles");
+        assert!(!server.take_restarted());
     }
 
     #[test]
