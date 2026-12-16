@@ -20,14 +20,12 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 sha2 = { workspace = true }
 libc = { workspace = true }
-objc2-user-notifications = { version = "0.3", features = [
     "UNUserNotificationCenter",
     "UNNotificationContent",
     "UNNotificationRequest",
     "UNNotificationSound",
     "block2",
 ] }
-block2 = "0.6.2"
 
 # The menu bar is drawn with AppKit directly. The obvious alternative,
 # `tray-icon` and `muda`, drag in a whole windowing toolkit and the Linux
@@ -35,6 +33,14 @@ block2 = "0.6.2"
 # of build cache on a machine that does not have the space.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", features = ["std"] }
+objc2-user-notifications = { version = "0.3", features = [
+    "UNUserNotificationCenter",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationSound",
+    "block2",
+] }
+block2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
     "objc2-core-foundation",
