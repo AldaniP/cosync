@@ -642,6 +642,9 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePollEvent<'cal
                         FindMyPhoneEvent::Ring { device_id } => {
                             format!("FIND_MY_PHONE|{device_id}")
                         }
+                        FindMyPhoneEvent::Stop { device_id } => {
+                            format!("FIND_MY_PHONE_STOP|{device_id}")
+                        }
                     };
                     let jstr = JString::from_str(env, msg)?;
                     return Ok(jstr.into_raw());

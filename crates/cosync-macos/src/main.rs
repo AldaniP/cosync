@@ -301,6 +301,9 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                         tracing::info!("ring requested by {device_id}");
                         show_notification("CoSync", "A device asked us to ring");
                     }
+                    Ok(cosync_core::plugin::findmyphone::FindMyPhoneEvent::Stop { device_id }) => {
+                        tracing::info!("stop requested by {device_id}");
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
                         tracing::warn!("ring event stream lagged by {missed} events");
                     }
@@ -406,7 +409,20 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                         tracing::info!("ringing {device_id}");
                         if let Err(error) = findmyphone.ring(&node.plugin_sender(), &device_id) {
                             tracing::warn!("could not ring {device_id}: {error}");
+                        } else {
+                            menu::set_ringing(Some(device_id));
                         }
+                    }
+                    Action::StopRinging => {
+                        if let Some(device_id) = menu::ringing() {
+                            tracing::info!("stopping the ring on {device_id}");
+                            if let Err(error) =
+                                findmyphone.stop(&node.plugin_sender(), &device_id)
+                            {
+                                tracing::warn!("could not stop the ring: {error}");
+                            }
+                        }
+                        menu::set_ringing(None);
                     }
                     Action::SendNotification(device_id) => {
                         let notification = notification.clone();
@@ -712,32 +728,47 @@ static NOTIF_SEMAPHORE: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> =
 
 #[cfg(target_os = "macos")]
 fn show_notification(title: &str, message: &str) {
+    use objc2_foundation::NSString;
+    use objc2_user_notifications::{
+        UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest,
+        UNNotificationSound, UNUserNotificationCenter,
+    };
+
+    // A burst of incoming events should not flood the user, so only a few
+    // notifications are allowed to be in flight.
     let sem = NOTIF_SEMAPHORE.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(4)));
     let Ok(permit) = Arc::clone(sem).try_acquire_owned() else {
         tracing::debug!("skipping notification display due to high burst rate");
         return;
     };
 
-    let title = title.to_owned();
-    let message = message.to_owned();
+    // It goes through UNUserNotificationCenter rather than osascript, so it
+    // appears as CoSync with the app's own icon instead of as Script Editor.
+    let center = UNUserNotificationCenter::currentNotificationCenter();
 
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        if let Ok(mut child) = std::process::Command::new("osascript")
-            .arg("-e")
-            .arg("on run argv")
-            .arg("-e")
-            .arg("display notification (item 2 of argv) with title (item 1 of argv)")
-            .arg("-e")
-            .arg("end run")
-            .arg("--")
-            .arg(&title)
-            .arg(&message)
-            .spawn()
-        {
-            let _ = child.wait();
-        }
-    });
+    // The first call shows the system prompt, later ones answer at once.
+    let handler = block2::RcBlock::new(
+        |_granted: objc2::runtime::Bool, _error: *mut objc2_foundation::NSError| {},
+    );
+    center.requestAuthorizationWithOptions_completionHandler(
+        UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+        &handler,
+    );
+
+    let content = UNMutableNotificationContent::new();
+    content.setTitle(&NSString::from_str(title));
+    content.setBody(&NSString::from_str(message));
+    content.setSound(Some(&UNNotificationSound::defaultSound()));
+
+    let identifier = NSString::from_str(&format!("cosync-{}", now_millis()));
+    let request =
+        UNNotificationRequest::requestWithIdentifier_content_trigger(&identifier, &content, None);
+
+    // No trigger means: deliver now. The permit is released with the call,
+    // which is enough to rate limit the burst.
+    center.addNotificationRequest_withCompletionHandler(&request, None);
+
+    drop(permit);
 }
 
 #[cfg(target_os = "macos")]

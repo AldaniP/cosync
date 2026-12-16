@@ -20,6 +20,11 @@ pub enum FindMyPhoneEvent {
         /// The device that asked.
         device_id: String,
     },
+    /// A peer asked us to stop ringing.
+    Stop {
+        /// The device that asked.
+        device_id: String,
+    },
 }
 
 /// The find my phone plugin.
@@ -90,15 +95,14 @@ impl Plugin for FindMyPhonePlugin {
 
     fn on_packet(&self, context: &PluginContext, packet: &Packet) -> Result<()> {
         let body: &Body = packet.body();
-        if body.get_str("action").unwrap_or("ring") != "ring" {
-            // A stop request is not interesting to the UI yet: the ring is
-            // short and stops by itself.
-            return Ok(());
-        }
+        let device_id = context.device_id.clone();
 
-        let _ = self.events.send(FindMyPhoneEvent::Ring {
-            device_id: context.device_id.clone(),
-        });
+        let event = match body.get_str("action").unwrap_or("ring") {
+            "stop" => FindMyPhoneEvent::Stop { device_id },
+            _ => FindMyPhoneEvent::Ring { device_id },
+        };
+
+        let _ = self.events.send(event);
         Ok(())
     }
 }
@@ -138,7 +142,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_request_is_ignored_for_now() {
+    fn a_stop_request_emits_a_stop_event() {
         let plugin = FindMyPhonePlugin::new();
         let mut events = plugin.subscribe();
 
@@ -147,7 +151,12 @@ mod tests {
         packet.body_mut().insert_str("action", "stop");
         plugin.on_packet(&context, &packet).expect("handles");
 
-        assert!(events.try_recv().is_err());
+        assert_eq!(
+            events.try_recv().expect("an event"),
+            FindMyPhoneEvent::Stop {
+                device_id: "peer".to_owned()
+            }
+        );
     }
 
     #[test]

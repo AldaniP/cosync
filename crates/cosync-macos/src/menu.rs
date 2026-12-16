@@ -40,6 +40,8 @@ pub enum Action {
     PingDevice(String),
     /// Ask a device to lock its screen.
     LockDevice(String),
+    /// Stop the ring that was asked for.
+    StopRinging,
     /// Send a notification with some text to a device.
     SendNotification(String),
     /// Check for application updates.
@@ -60,6 +62,8 @@ const UPDATE_TAG: isize = -2;
 const PAIR_TAG: isize = -3;
 /// The tag of the menu item that shows a code.
 const PAIR_SHOW_TAG: isize = -4;
+/// The tag of the menu item that stops a ring.
+const STOP_RING_TAG: isize = -6;
 
 /// The first tag of the per-device items. Each device gets ten numbers.
 const DEVICE_TAG_BASE: isize = 10000;
@@ -104,6 +108,8 @@ struct Shared {
     displayed_pairings: Mutex<Vec<String>>,
     /// The signature of the state the menu was last built from.
     signature: Mutex<Option<String>>,
+    /// The device that is ringing right now, if any.
+    ringing: Mutex<Option<String>>,
     /// Whether the peer list changed since the last refresh.
     dirty: AtomicBool,
     /// Where the menu actions go.
@@ -131,6 +137,24 @@ pub fn set_action_sender(sender: tokio::sync::mpsc::UnboundedSender<Action>) {
     if let Ok(mut actions) = shared().actions.lock() {
         *actions = Some(sender);
     }
+}
+
+/// Remembers which device is ringing, so the menu can offer to stop it.
+pub fn set_ringing(device_id: Option<String>) {
+    if let Ok(mut ringing) = shared().ringing.lock() {
+        *ringing = device_id;
+    }
+    shared().dirty.store(true, Ordering::Relaxed);
+}
+
+/// The device that is ringing right now, if any.
+#[must_use]
+pub fn ringing() -> Option<String> {
+    shared()
+        .ringing
+        .lock()
+        .ok()
+        .and_then(|ringing| ringing.clone())
 }
 
 /// Publishes the state the menu should show.
@@ -181,6 +205,8 @@ define_class!(
                 Action::PairWithCode
             } else if tag == PAIR_SHOW_TAG {
                 Action::ShowPairingCode
+            } else if tag == STOP_RING_TAG {
+                Action::StopRinging
             } else if (DEVICE_TAG_BASE..DEVICE_TAG_BASE + 10000).contains(&tag) {
                 let offset = tag - DEVICE_TAG_BASE;
                 let index = offset / 10;
@@ -485,6 +511,21 @@ fn rebuild() {
     }
 
     menu.addItem(&NSMenuItem::separatorItem(mtm));
+
+    if let Some(device_id) = ringing() {
+        let name = state
+            .devices
+            .iter()
+            .find(|device| device.device_id == device_id)
+            .map(|device| device.name.clone())
+            .unwrap_or_else(|| device_id[..8.min(device_id.len())].to_owned());
+        menu.addItem(&action_item(
+            mtm,
+            &format!("Stop Ringing ({name})"),
+            STOP_RING_TAG,
+        ));
+    }
+
     menu.addItem(&action_item(mtm, "Show Pairing Code...", PAIR_SHOW_TAG));
     menu.addItem(&action_item(mtm, "Pair with Code...", PAIR_TAG));
     menu.addItem(&action_item(mtm, "Check for Updates...", UPDATE_TAG));

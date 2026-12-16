@@ -14,7 +14,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.media.AudioAttributes
-import android.media.Ringtone
+import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.Environment
@@ -43,13 +43,14 @@ class CoSyncService : Service() {
     @Volatile private var isInitialized = false
     @Volatile private var initDeferred = CompletableDeferred<Boolean>()
     private var pollingJob: Job? = null
-    private var ringtone: Ringtone? = null
+    private var ringPlayer: MediaPlayer? = null
 
     companion object {
         const val CHANNEL_ID = "cosync_service_channel"
         const val PAIRING_CHANNEL_ID = "cosync_pairing_channel"
         const val NOTIFICATION_ID = 1001
         const val PAIRING_NOTIFICATION_ID = 2001
+        const val RING_NOTIFICATION_ID = 2002
 
         const val ACTION_START = "com.cosync.android.action.START"
         const val ACTION_STOP = "com.cosync.android.action.STOP"
@@ -60,6 +61,7 @@ class CoSyncService : Service() {
         const val ACTION_FORGET_DEVICE = "com.cosync.android.action.FORGET_DEVICE"
         const val ACTION_SEND_FILE = "com.cosync.android.action.SEND_FILE"
         const val ACTION_SEND_PING = "com.cosync.android.action.SEND_PING"
+        const val ACTION_STOP_RING = "com.cosync.android.action.STOP_RING"
         const val ACTION_CONFIRM_CODE_PAIRING = "com.cosync.android.action.CONFIRM_CODE_PAIRING"
         const val EXTRA_CLIPBOARD_TEXT = "extra_clipboard_text"
         const val EXTRA_DEVICE_ID = "extra_device_id"
@@ -224,6 +226,11 @@ class CoSyncService : Service() {
                         }
                     }
                 }
+                return START_STICKY
+            }
+            ACTION_STOP_RING -> {
+                startInForeground()
+                stopRinging()
                 return START_STICKY
             }
             ACTION_SEND_PING -> {
@@ -430,6 +437,9 @@ class CoSyncService : Service() {
                 val deviceId = parts.getOrNull(1) ?: ""
                 ringDevice(deviceId)
             }
+            "FIND_MY_PHONE_STOP" -> {
+                stopRinging()
+            }
             "PAIRING_READY" -> {
                 val sas = parts.getOrNull(1) ?: return
                 val name = parts.getOrNull(2) ?: "Device"
@@ -601,70 +611,90 @@ class CoSyncService : Service() {
     }
 
     /**
-     * Makes the phone ring for a few seconds, because another device asked.
+     * Makes the phone ring, because another device asked.
      *
      * The alarm stream is used so it is audible even when the media volume
-     * is low, and it stops by itself so a lost phone does not ring forever.
+     * is low. It loops until it is stopped, either from the notification on
+     * this phone or by the device that asked, and it gives up by itself after
+     * a minute so a lost phone does not ring forever.
      */
     private fun ringDevice(deviceId: String) {
         serviceScope.launch(Dispatchers.Main) {
+            stopRinging()
+
             try {
                 val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                val tone = RingtoneManager.getRingtone(this@CoSyncService, uri)
-                tone.audioAttributes = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
 
-                ringtone?.stop()
-                tone.play()
-                ringtone = tone
+                val player = MediaPlayer().apply {
+                    setDataSource(this@CoSyncService, uri)
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    isLooping = true
+                    prepare()
+                    start()
+                }
 
-                showToastNotification(
-                    "Find my device",
-                    "Ringing because ${deviceId.take(8)} asked"
-                )
+                ringPlayer = player
+                showRingNotification(deviceId)
 
-                delay(10_000)
-                tone.stop()
-                if (ringtone === tone) {
-                    ringtone = null
+                // A safety net: the ring ends by itself.
+                delay(60_000)
+                if (ringPlayer === player) {
+                    stopRinging()
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "could not ring", e)
+                stopRinging()
             }
         }
     }
 
-    /**
-     * Locks the screen because a paired device asked.
-     *
-     * Locking needs the device administrator policy. If the user has not
-     * enabled it yet, the activation screen is opened once, with an
-     * explanation of why.
-     */
-    private fun lockDevice() {
-        val manager = getSystemService(DevicePolicyManager::class.java)
-        val admin = ComponentName(this, CoSyncDeviceAdmin::class.java)
-
-        if (manager.isAdminActive(admin)) {
-            manager.lockNow()
-            return
-        }
-
-        // The activation screen refuses to be started as a new task, and a
-        // service can only start activities that way. So the request goes to
-        // the activity, which starts it without that flag.
-        try {
-            val intent = Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                putExtra(MainActivity.EXTRA_ENABLE_ADMIN, true)
+    /** Stops the ring, if it is going, and removes its notification. */
+    private fun stopRinging() {
+        ringPlayer?.let { player ->
+            try {
+                if (player.isPlaying) {
+                    player.stop()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "could not stop the ring", e)
             }
-            startActivity(intent)
-        } catch (e: Exception) {
-            Log.e(TAG, "could not ask for the device admin policy", e)
+            player.release()
         }
+        ringPlayer = null
+
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.cancel(RING_NOTIFICATION_ID)
+    }
+
+    /** A notification with a button that stops the ring. */
+    private fun showRingNotification(deviceId: String) {
+        val stopIntent = Intent(this, CoSyncService::class.java).apply {
+            action = ACTION_STOP_RING
+        }
+        val stopPending = PendingIntent.getService(
+            this,
+            42,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notif = NotificationCompat.Builder(this, PAIRING_CHANNEL_ID)
+            .setContentTitle("Find my device")
+            .setContentText("Ringing because ${deviceId.take(8)} asked")
+            .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setOngoing(true)
+            .addAction(android.R.drawable.ic_media_pause, "Stop", stopPending)
+            .build()
+
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(RING_NOTIFICATION_ID, notif)
     }
 
     private fun buildForegroundNotification(status: String): Notification {
