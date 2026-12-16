@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use jni::errors::ThrowRuntimeExAndDefault;
 use jni::objects::{JClass, JString};
-use jni::sys::{jboolean, jstring, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::EnvUnowned;
 
 use crate::device::DeviceType;
@@ -19,6 +19,7 @@ use crate::plugin::battery::{BatteryPlugin, BatteryStatus};
 use crate::plugin::clipboard::{ClipboardAccess, ClipboardPlugin, CLIPBOARD_SET};
 use crate::plugin::findmyphone::{FindMyPhoneEvent, FindMyPhonePlugin};
 use crate::plugin::lock::{LockEvent, LockPlugin};
+use crate::plugin::media::{MediaCommand, MediaEvent, MediaPlugin, NowPlaying};
 use crate::plugin::notification::{NotificationEvent, NotificationPayload, NotificationPlugin};
 use crate::plugin::ping::{PingEvent, PingPlugin};
 use crate::plugin::share::{ShareEvent, SharePlugin};
@@ -152,6 +153,8 @@ struct AndroidNodeState {
     findmyphone_rx: Mutex<Option<tokio::sync::broadcast::Receiver<FindMyPhoneEvent>>>,
     ping_rx: Mutex<Option<tokio::sync::broadcast::Receiver<PingEvent>>>,
     lock_rx: Mutex<Option<tokio::sync::broadcast::Receiver<LockEvent>>>,
+    media_rx: Mutex<Option<tokio::sync::broadcast::Receiver<MediaEvent>>>,
+    media: MediaPlugin,
     battery: BatteryPlugin,
     ping: PingPlugin,
     last_polled_clipboard_ver: Mutex<u64>,
@@ -212,6 +215,9 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
             let lock = LockPlugin::new();
             let lock_rx = lock.subscribe();
 
+            let media = MediaPlugin::new();
+            let media_rx = media.subscribe();
+
             let config = NodeConfig {
                 name: name_str,
                 device_type: DeviceType::Phone,
@@ -232,7 +238,8 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
                     .plugin(Box::new(findmyphone))
                     .plugin(Box::new(battery.clone()))
                     .plugin(Box::new(ping.clone()))
-                    .plugin(Box::new(lock));
+                    .plugin(Box::new(lock))
+                    .plugin(Box::new(media.clone()));
                 let mut started = builder.start().await.ok()?;
                 let events = started.take_events()?;
                 Some((started, events))
@@ -253,6 +260,8 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
                 findmyphone_rx: Mutex::new(Some(findmyphone_rx)),
                 ping_rx: Mutex::new(Some(ping_rx)),
                 lock_rx: Mutex::new(Some(lock_rx)),
+                media_rx: Mutex::new(Some(media_rx)),
+                media,
                 battery,
                 ping,
                 last_polled_clipboard_ver: Mutex::new(0),
@@ -286,6 +295,94 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeGetDeviceId<'c
         let jstr = JString::from_str(env, id_str)?;
         Ok(jstr.into_raw())
     });
+
+    outcome.resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Reports what this device is playing to every connected peer.
+#[no_mangle]
+pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeSendMediaInfo<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    j_title: JString<'caller>,
+    j_artist: JString<'caller>,
+    j_album: JString<'caller>,
+    j_playing: jboolean,
+    j_position: jlong,
+    j_duration: jlong,
+) -> jboolean {
+    let outcome = unowned_env.with_env(
+        |_env| -> std::result::Result<jboolean, jni::errors::Error> {
+            let Some(state) = NODE_STATE.get() else {
+                return Ok(JNI_FALSE);
+            };
+            let Ok(lock) = state.node.lock() else {
+                return Ok(JNI_FALSE);
+            };
+            let Some(node) = lock.as_ref() else {
+                return Ok(JNI_FALSE);
+            };
+
+            let now_playing = NowPlaying {
+                title: j_title.to_string(),
+                artist: j_artist.to_string(),
+                album: j_album.to_string(),
+                playing: j_playing != JNI_FALSE,
+                position_ms: j_position.max(0) as u64,
+                duration_ms: j_duration.max(0) as u64,
+            };
+
+            let sender = node.plugin_sender();
+            let mut sent = false;
+            for peer in node.peers() {
+                let ok = state
+                    .media
+                    .send_info(&sender, &peer.device_id, &now_playing)
+                    .is_ok();
+                sent = sent || ok;
+            }
+
+            Ok(if sent { JNI_TRUE } else { JNI_FALSE })
+        },
+    );
+
+    outcome.resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Sends a media command from this device.
+#[no_mangle]
+pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeSendMediaCommand<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    j_device_id: JString<'caller>,
+    j_command: JString<'caller>,
+) -> jboolean {
+    let outcome = unowned_env.with_env(
+        |_env| -> std::result::Result<jboolean, jni::errors::Error> {
+            let device_id = j_device_id.to_string();
+            let command = j_command.to_string();
+
+            let Some(state) = NODE_STATE.get() else {
+                return Ok(JNI_FALSE);
+            };
+            let Ok(lock) = state.node.lock() else {
+                return Ok(JNI_FALSE);
+            };
+            let Some(node) = lock.as_ref() else {
+                return Ok(JNI_FALSE);
+            };
+
+            let Some(command) = MediaCommand::parse(&command) else {
+                return Ok(JNI_FALSE);
+            };
+
+            let ok = state
+                .media
+                .send_command(&node.plugin_sender(), &device_id, command)
+                .is_ok();
+            Ok(if ok { JNI_TRUE } else { JNI_FALSE })
+        },
+    );
 
     outcome.resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -682,7 +779,34 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePollEvent<'cal
             }
         }
 
-        // 5. Check ShareEvent
+        // 5. Check MediaEvent
+        if let Ok(mut lock) = state.media_rx.lock() {
+            if let Some(rx) = lock.as_mut() {
+                if let Ok(event) = rx.try_recv() {
+                    let msg = match event {
+                        MediaEvent::Command { device_id, command } => {
+                            format!("MEDIA_COMMAND|{device_id}|{}", command.as_str())
+                        }
+                        MediaEvent::Info {
+                            device_id,
+                            now_playing,
+                        } => {
+                            format!(
+                                "MEDIA_INFO|{device_id}|{}|{}|{}|{}",
+                                now_playing.title,
+                                now_playing.artist,
+                                now_playing.playing,
+                                now_playing.position_ms
+                            )
+                        }
+                    };
+                    let jstr = JString::from_str(env, msg)?;
+                    return Ok(jstr.into_raw());
+                }
+            }
+        }
+
+        // 6. Check ShareEvent
         if let Ok(mut lock) = state.share_rx.lock() {
             if let Some(rx) = lock.as_mut() {
                 if let Ok(share_event) = rx.try_recv() {

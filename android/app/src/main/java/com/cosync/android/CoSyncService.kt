@@ -14,11 +14,16 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.Environment
 import android.os.IBinder
+import android.view.KeyEvent
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CompletableDeferred
@@ -324,6 +329,7 @@ class CoSyncService : Service() {
             Log.i(TAG, "CoSync node running. Device ID: $deviceId")
 
             startBatteryReporting()
+            startMediaReporting()
 
             // Start polling loop (only one instance per node lifecycle)
             pollEvents()
@@ -360,6 +366,54 @@ class CoSyncService : Service() {
                 }
 
                 delay(60_000)
+            }
+        }
+    }
+
+    /**
+     * Tells the peers what is playing, so the Mac can show it and control it.
+     *
+     * The media sessions are read through the notification listener, which
+     * is the only way an ordinary app gets access to them. Only a change is
+     * sent: the position moves constantly and would flood the link.
+     */
+    private fun startMediaReporting() {
+        serviceScope.launch {
+            val manager = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+            val listener = ComponentName(this@CoSyncService, CoSyncNotificationListener::class.java)
+            var last = ""
+
+            while (isActive) {
+                try {
+                    val session = manager.getActiveSessions(listener).firstOrNull { candidate ->
+                        candidate.playbackState?.state == PlaybackState.STATE_PLAYING ||
+                            candidate.playbackState?.state == PlaybackState.STATE_PAUSED
+                    }
+
+                    if (session != null) {
+                        val metadata = session.controller.metadata
+                        val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: ""
+                        val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: ""
+                        val album = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: ""
+                        val playing = session.playbackState?.state == PlaybackState.STATE_PLAYING
+                        val position = session.playbackState?.position ?: 0L
+                        val duration = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+
+                        val signature = "$title|$artist|$playing|$duration"
+                        if (title.isNotEmpty() && signature != last) {
+                            last = signature
+                            CoSyncNative.nativeSendMediaInfo(
+                                title, artist, album, playing, position, duration
+                            )
+                        }
+                    }
+                } catch (e: SecurityException) {
+                    Log.w(TAG, "no access to the media sessions: ${e.message}")
+                } catch (e: Exception) {
+                    Log.e(TAG, "could not read the media session", e)
+                }
+
+                delay(3000)
             }
         }
     }
@@ -421,6 +475,19 @@ class CoSyncService : Service() {
             }
             "LOCK" -> {
                 lockDevice()
+            }
+            "MEDIA_COMMAND" -> {
+                val command = parts.getOrNull(2) ?: return
+                val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                val keyCode = when (command) {
+                    "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+                    "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                    "stop" -> KeyEvent.KEYCODE_MEDIA_STOP
+                    "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+                    else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                }
+                audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
             }
             "NOTIFICATION_POSTED" -> {
                 val app = parts.getOrNull(4) ?: "Device"

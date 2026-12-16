@@ -119,6 +119,13 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
     builder = builder.plugin(Box::new(lock.clone()));
     let mut lock_rx = lock.subscribe();
 
+    let media = cosync_core::plugin::media::MediaPlugin::new();
+    builder = builder.plugin(Box::new(media.clone()));
+    let mut media_rx = media.subscribe();
+
+    // What each device is playing, as the menu shows it.
+    let mut media_labels: Vec<(String, String)> = Vec::new();
+
     // The last battery each device reported, as the menu shows it.
     let mut batteries: Vec<(String, String)> = Vec::new();
 
@@ -141,6 +148,7 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
     let mut battery_rx_active = true;
     let mut ping_rx_active = true;
     let mut lock_rx_active = true;
+    let mut media_rx_active = true;
     let mut notif_rx_active = true;
 
     loop {
@@ -237,6 +245,40 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                     }
                 }
             }
+            media = media_rx.recv(), if media_rx_active => {
+                match media {
+                    Ok(cosync_core::plugin::media::MediaEvent::Info { device_id, now_playing }) => {
+                        let label = if now_playing.artist.is_empty() {
+                            now_playing.title.clone()
+                        } else {
+                            format!("{} - {}", now_playing.artist, now_playing.title)
+                        };
+                        let label = if now_playing.playing { label } else { format!("(paused) {label}") };
+
+                        tracing::info!("now playing on {device_id}: {label}");
+                        media_labels.retain(|(id, _)| id != &device_id);
+                        media_labels.push((device_id, label));
+
+                        menu::publish(MenuState {
+                            devices: devices.clone(),
+                            batteries: batteries.clone(),
+                            media: media_labels.clone(),
+                            pending_pairings: pending_pairings.clone(),
+                            status: String::new(),
+                        });
+                    }
+                    Ok(cosync_core::plugin::media::MediaEvent::Command { device_id, command }) => {
+                        tracing::info!("{device_id} asked for {command:?}");
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
+                        tracing::warn!("media event stream lagged by {missed} events");
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        media_rx_active = false;
+                    }
+                }
+            }
+
             lock = lock_rx.recv(), if lock_rx_active => {
                 match lock {
                     Ok(cosync_core::plugin::lock::LockEvent::Requested { device_id, lock }) => {
@@ -266,6 +308,7 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                         menu::publish(MenuState {
                             devices: devices.clone(),
                             batteries: batteries.clone(),
+                            media: media_labels.clone(),
                             pending_pairings: pending_pairings.clone(),
                             status: String::new(),
                         });
@@ -346,6 +389,7 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                 menu::publish(MenuState {
                     devices: devices.clone(),
                     batteries: batteries.clone(),
+                    media: media_labels.clone(),
                     pending_pairings: pending_pairings.clone(),
                     status: String::new(),
                 });
@@ -389,6 +433,7 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                             menu::publish(MenuState {
                                 devices: devices.clone(),
                                 batteries: batteries.clone(),
+                                media: media_labels.clone(),
                                 pending_pairings: pending_pairings.clone(),
                                 status: String::new(),
                             });
@@ -401,6 +446,7 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                         menu::publish(MenuState {
                             devices: devices.clone(),
                             batteries: batteries.clone(),
+                            media: media_labels.clone(),
                             pending_pairings: pending_pairings.clone(),
                             status: String::new(),
                         });
@@ -461,6 +507,23 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                         tracing::info!("asking {device_id} to lock");
                         if let Err(error) = lock.request(&node.plugin_sender(), &device_id, true) {
                             tracing::warn!("could not ask {device_id} to lock: {error}");
+                        }
+                    }
+                    Action::MediaCommand { device_id, command } => {
+                        use cosync_core::plugin::media::MediaCommand;
+
+                        let command = match command {
+                            "next" => MediaCommand::Next,
+                            "previous" => MediaCommand::Previous,
+                            "stop" => MediaCommand::Stop,
+                            _ => MediaCommand::Play,
+                        };
+
+                        tracing::info!("sending {command:?} to {device_id}");
+                        if let Err(error) =
+                            media.send_command(&node.plugin_sender(), &device_id, command)
+                        {
+                            tracing::warn!("could not send the media command: {error}");
                         }
                     }
                     Action::PingDevice(device_id) => {

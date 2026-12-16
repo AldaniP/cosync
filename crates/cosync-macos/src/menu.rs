@@ -38,6 +38,13 @@ pub enum Action {
     RingDevice(String),
     /// Send a ping to a device.
     PingDevice(String),
+    /// Send a media command to a device.
+    MediaCommand {
+        /// The device to control.
+        device_id: String,
+        /// `play`, `pause`, `next`, `previous` or `stop`.
+        command: &'static str,
+    },
     /// Ask a device to lock its screen.
     LockDevice(String),
     /// Stop the ring that was asked for.
@@ -79,6 +86,12 @@ const DEVICE_RING: isize = 3;
 const DEVICE_PING: isize = 4;
 /// The offset of "lock device" inside a device's range.
 const DEVICE_LOCK: isize = 5;
+/// The offset of "play/pause" inside a device's range.
+const DEVICE_PLAY_PAUSE: isize = 7;
+/// The offset of "next track" inside a device's range.
+const DEVICE_NEXT: isize = 8;
+/// The offset of "previous track" inside a device's range.
+const DEVICE_PREVIOUS: isize = 9;
 /// The offset of "send notification" inside a device's range.
 const DEVICE_NOTIFY: isize = 6;
 
@@ -92,6 +105,8 @@ pub struct MenuState {
     pub devices: Vec<DeviceEntry>,
     /// The last battery each device reported: (device id, label).
     pub batteries: Vec<(String, String)>,
+    /// What each device is playing: (device id, label).
+    pub media: Vec<(String, String)>,
     /// Pending pairing requests: (device_id, code).
     pub pending_pairings: Vec<(String, String)>,
     /// The device whose clipboard is shown in the menu title, if any.
@@ -226,6 +241,18 @@ define_class!(
                     DEVICE_FORGET => Action::ForgetDevice(device.device_id.clone()),
                     DEVICE_RING => Action::RingDevice(device.device_id.clone()),
                     DEVICE_PING => Action::PingDevice(device.device_id.clone()),
+                    DEVICE_PLAY_PAUSE => Action::MediaCommand {
+                        device_id: device.device_id.clone(),
+                        command: "play",
+                    },
+                    DEVICE_NEXT => Action::MediaCommand {
+                        device_id: device.device_id.clone(),
+                        command: "next",
+                    },
+                    DEVICE_PREVIOUS => Action::MediaCommand {
+                        device_id: device.device_id.clone(),
+                        command: "previous",
+                    },
                     DEVICE_LOCK => Action::LockDevice(device.device_id.clone()),
                     DEVICE_NOTIFY => Action::SendNotification(device.device_id.clone()),
                     _ => return,
@@ -499,6 +526,14 @@ fn rebuild() {
                 submenu.addItem(&action_item(mtm, "Send File...", base + DEVICE_FILE));
                 submenu.addItem(&action_item(mtm, "Ring Device", base + DEVICE_RING));
                 submenu.addItem(&action_item(mtm, "Ping Device", base + DEVICE_PING));
+                submenu.addItem(&action_item(mtm, "Play/Pause", base + DEVICE_PLAY_PAUSE));
+                submenu.addItem(&action_item(mtm, "Next Track", base + DEVICE_NEXT));
+                submenu.addItem(&action_item(mtm, "Previous Track", base + DEVICE_PREVIOUS));
+
+                if let Some((_, label)) = state.media.iter().find(|(id, _)| id == &device.device_id)
+                {
+                    submenu.addItem(&disabled_item(mtm, &format!("♪ {label}")));
+                }
                 submenu.addItem(&action_item(mtm, "Lock Device", base + DEVICE_LOCK));
                 submenu.addItem(&action_item(
                     mtm,
@@ -571,6 +606,12 @@ fn signature_of(state: &MenuState) -> String {
         signature.push('\n');
         signature.push_str(device_id);
         signature.push('@');
+        signature.push_str(label);
+    }
+    for (device_id, label) in &state.media {
+        signature.push('\n');
+        signature.push_str(device_id);
+        signature.push('#');
         signature.push_str(label);
     }
     signature

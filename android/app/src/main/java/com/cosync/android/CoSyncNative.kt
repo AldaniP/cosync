@@ -50,6 +50,8 @@ object CoSyncNative {
      * - "DEVICES|<count>|<id>|<hexName>|<type>|<connected>|<paired>..."
      * - "FIND_MY_PHONE|<deviceId>"
      * - "PING|<deviceId>|<message>"
+     * - "MEDIA_COMMAND|<deviceId>|<command>"
+     * - "MEDIA_INFO|<deviceId>|<title>|<artist>|<playing>|<position>"
      * - "NOTICE|<message>"
      */
     external fun nativePollEvent(): String
@@ -98,6 +100,23 @@ object CoSyncNative {
      * Reports this device's battery to every connected peer.
      */
     external fun nativeSendBattery(level: Int, charging: Boolean): Boolean
+
+    /**
+     * Reports what this device is playing to every connected peer.
+     */
+    external fun nativeSendMediaInfo(
+        title: String,
+        artist: String,
+        album: String,
+        playing: Boolean,
+        position: Long,
+        duration: Long
+    ): Boolean
+
+    /**
+     * Sends a media command to one device.
+     */
+    external fun nativeSendMediaCommand(deviceId: String, command: String): Boolean
 
     /**
      * Pings one device, so it shows something.
