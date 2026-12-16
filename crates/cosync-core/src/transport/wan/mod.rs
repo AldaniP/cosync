@@ -307,10 +307,16 @@ async fn run_broker(
                             }
                         }
                         Command::Publish(topic, payload) => {
+                            tracing::debug!(
+                                "mqtt publish {} bytes on {}",
+                                payload.len(),
+                                topic
+                            );
                             if let Err(error) = client
                                 .publish(topic, QoS::AtLeastOnce, false, payload)
                                 .await
                             {
+                                tracing::warn!("mqtt publish failed: {error}");
                                 let _ = state.send(BrokerState::Disconnected {
                                     broker: broker.name.to_owned(),
                                     reason: error.to_string(),
