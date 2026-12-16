@@ -16,6 +16,7 @@ tokio = { workspace = true }
 ciborium = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
 rumqttc = { workspace = true }
 tokio-rustls = { workspace = true }
 rustls = { workspace = true }

@@ -22,6 +22,72 @@ use crate::protocol::Packet;
 use crate::store::load_or_create;
 use crate::transport::error::Result;
 
+/// A log writer for Android.
+///
+/// The core logs through `tracing`, and a phone has no terminal: the output
+/// goes to logcat, which `adb logcat -s CoSyncCore` can read. On other
+/// platforms it goes to stderr, so the code still compiles and can be checked
+/// on a development machine.
+#[derive(Clone, Copy, Debug, Default)]
+struct AndroidLog;
+
+impl std::io::Write for AndroidLog {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        #[cfg(target_os = "android")]
+        {
+            const TAG: &[u8] = b"CoSyncCore\0";
+            const PRIORITY_DEBUG: i32 = 3;
+
+            unsafe extern "C" {
+                fn __android_log_write(
+                    prio: i32,
+                    tag: *const std::ffi::c_char,
+                    text: *const std::ffi::c_char,
+                ) -> i32;
+            }
+
+            // logcat wants NUL terminated strings.
+            let mut text = buf.to_vec();
+            text.push(0);
+
+            // SAFETY: both pointers refer to NUL terminated buffers that
+            // outlive the call.
+            unsafe {
+                __android_log_write(PRIORITY_DEBUG, TAG.as_ptr().cast(), text.as_ptr().cast());
+            }
+        }
+
+        #[cfg(not(target_os = "android"))]
+        {
+            eprint!("{}", String::from_utf8_lossy(buf));
+        }
+
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::writer::MakeWriter<'a> for AndroidLog {
+    type Writer = AndroidLog;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        AndroidLog
+    }
+}
+
+/// Starts the logging, once per process.
+fn init_logging() {
+    let _ = tracing_subscriber::fmt()
+        .with_writer(AndroidLog)
+        .with_ansi(false)
+        .with_target(false)
+        .with_max_level(tracing::Level::DEBUG)
+        .try_init();
+}
+
 /// A simple in-memory clipboard for Android.
 ///
 /// On Android, background clipboard writes from the network land here and are
@@ -93,6 +159,8 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
     if NODE_STATE.get().is_some() {
         return JNI_TRUE;
     }
+
+    init_logging();
 
     let outcome = unowned_env.with_env(
         |_env| -> std::result::Result<jboolean, jni::errors::Error> {
@@ -654,7 +722,7 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeSendClipboard<
             let peers_to_send: Vec<String> = if device_id.is_empty() {
                 node.peers().into_iter().map(|p| p.device_id).collect()
             } else {
-                vec![device_id]
+                vec![device_id.clone()]
             };
 
             for target in &peers_to_send {
@@ -708,12 +776,17 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeSendFile<'call
             let targets: Vec<String> = if device_id.is_empty() {
                 node.peers().into_iter().map(|p| p.device_id).collect()
             } else {
-                vec![device_id]
+                vec![device_id.clone()]
             };
             (node.plugin_sender(), state.share.clone(), targets)
         };
 
         let target_path = PathBuf::from(file_path);
+        tracing::debug!(
+            "nativeSendFile device={device_id:?} path={} targets={:?}",
+            target_path.display(),
+            targets
+        );
 
         let transfer_res = state._runtime.block_on(async move {
             let mut last_id = String::new();
@@ -777,7 +850,7 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeSendText<'call
                 let targets: Vec<String> = if device_id.is_empty() {
                     node.peers().into_iter().map(|p| p.device_id).collect()
                 } else {
-                    vec![device_id]
+                    vec![device_id.clone()]
                 };
                 (node.plugin_sender(), state.share.clone(), targets)
             };
