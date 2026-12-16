@@ -49,6 +49,7 @@ object CoSyncNative {
      * of these strings.
      * - "DEVICES|<count>|<id>|<hexName>|<type>|<connected>|<paired>..."
      * - "FIND_MY_PHONE|<deviceId>"
+     * - "PING|<deviceId>|<message>"
      * - "NOTICE|<message>"
      */
     external fun nativePollEvent(): String
@@ -92,6 +93,16 @@ object CoSyncNative {
      * Answers the pairing that is waiting for the user.
      */
     external fun nativeConfirmPairingCode(accept: Boolean): Boolean
+
+    /**
+     * Reports this device's battery to every connected peer.
+     */
+    external fun nativeSendBattery(level: Int, charging: Boolean): Boolean
+
+    /**
+     * Pings one device, so it shows something.
+     */
+    external fun nativeSendPing(deviceId: String): Boolean
 
     /**
      * Sends a local file to a target peer. Returns transfer ID, or empty string on error.

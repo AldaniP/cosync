@@ -15,9 +15,11 @@ use jni::EnvUnowned;
 
 use crate::device::DeviceType;
 use crate::node::{Node, NodeConfig, NodeEvent};
+use crate::plugin::battery::{BatteryPlugin, BatteryStatus};
 use crate::plugin::clipboard::{ClipboardAccess, ClipboardPlugin, CLIPBOARD_SET};
 use crate::plugin::findmyphone::{FindMyPhoneEvent, FindMyPhonePlugin};
 use crate::plugin::notification::{NotificationEvent, NotificationPayload, NotificationPlugin};
+use crate::plugin::ping::{PingEvent, PingPlugin};
 use crate::plugin::share::{ShareEvent, SharePlugin};
 use crate::protocol::Packet;
 use crate::store::load_or_create;
@@ -147,6 +149,9 @@ struct AndroidNodeState {
     share_rx: Mutex<Option<tokio::sync::broadcast::Receiver<ShareEvent>>>,
     notification_rx: Mutex<Option<tokio::sync::broadcast::Receiver<NotificationEvent>>>,
     findmyphone_rx: Mutex<Option<tokio::sync::broadcast::Receiver<FindMyPhoneEvent>>>,
+    ping_rx: Mutex<Option<tokio::sync::broadcast::Receiver<PingEvent>>>,
+    battery: BatteryPlugin,
+    ping: PingPlugin,
     last_polled_clipboard_ver: Mutex<u64>,
     /// Answers a pairing that is waiting for the user.
     pairing: Mutex<Option<tokio::sync::oneshot::Sender<bool>>>,
@@ -198,6 +203,10 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
             let findmyphone = FindMyPhonePlugin::new();
             let findmyphone_rx = findmyphone.subscribe();
 
+            let battery = BatteryPlugin::new();
+            let ping = PingPlugin::new();
+            let ping_rx = ping.subscribe();
+
             let config = NodeConfig {
                 name: name_str,
                 device_type: DeviceType::Phone,
@@ -215,7 +224,9 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
                     .plugin(Box::new(ClipboardPlugin::new(clipboard_clone)))
                     .plugin(Box::new(share_clone))
                     .plugin(Box::new(notification_clone))
-                    .plugin(Box::new(findmyphone));
+                    .plugin(Box::new(findmyphone))
+                    .plugin(Box::new(battery.clone()))
+                    .plugin(Box::new(ping.clone()));
                 let mut started = builder.start().await.ok()?;
                 let events = started.take_events()?;
                 Some((started, events))
@@ -234,6 +245,9 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeInit<'caller>(
                 share_rx: Mutex::new(Some(share_rx)),
                 notification_rx: Mutex::new(Some(notification_rx)),
                 findmyphone_rx: Mutex::new(Some(findmyphone_rx)),
+                ping_rx: Mutex::new(Some(ping_rx)),
+                battery,
+                ping,
                 last_polled_clipboard_ver: Mutex::new(0),
                 pairing: Mutex::new(None),
                 pairing_events: Mutex::new(std::collections::VecDeque::new()),
@@ -265,6 +279,89 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeGetDeviceId<'c
         let jstr = JString::from_str(env, id_str)?;
         Ok(jstr.into_raw())
     });
+
+    outcome.resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Reports this device's battery to every connected peer.
+#[no_mangle]
+pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeSendBattery<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    j_level: jni::sys::jint,
+    j_charging: jboolean,
+) -> jboolean {
+    let outcome = unowned_env.with_env(
+        |_env| -> std::result::Result<jboolean, jni::errors::Error> {
+            let Some(state) = NODE_STATE.get() else {
+                return Ok(JNI_FALSE);
+            };
+
+            let lock = match state.node.lock() {
+                Ok(l) => l,
+                Err(_) => return Ok(JNI_FALSE),
+            };
+            let Some(node) = lock.as_ref() else {
+                return Ok(JNI_FALSE);
+            };
+
+            let level = j_level.clamp(0, 100) as u8;
+            let charging = j_charging != JNI_FALSE;
+
+            let sender = node.plugin_sender();
+            let mut sent = false;
+            for peer in node.peers() {
+                let ok = state
+                    .battery
+                    .send_status(
+                        &sender,
+                        &peer.device_id,
+                        BatteryStatus {
+                            level,
+                            charging,
+                            low: level <= 15 && !charging,
+                        },
+                    )
+                    .is_ok();
+                sent = sent || ok;
+            }
+
+            Ok(if sent { JNI_TRUE } else { JNI_FALSE })
+        },
+    );
+
+    outcome.resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Pings one device.
+#[no_mangle]
+pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativeSendPing<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    j_device_id: JString<'caller>,
+) -> jboolean {
+    let outcome = unowned_env.with_env(
+        |_env| -> std::result::Result<jboolean, jni::errors::Error> {
+            let device_id = j_device_id.to_string();
+
+            let Some(state) = NODE_STATE.get() else {
+                return Ok(JNI_FALSE);
+            };
+            let lock = match state.node.lock() {
+                Ok(l) => l,
+                Err(_) => return Ok(JNI_FALSE),
+            };
+            let Some(node) = lock.as_ref() else {
+                return Ok(JNI_FALSE);
+            };
+
+            let ok = state
+                .ping
+                .ping(&node.plugin_sender(), &device_id, "Ping from Android")
+                .is_ok();
+            Ok(if ok { JNI_TRUE } else { JNI_FALSE })
+        },
+    );
 
     outcome.resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -545,7 +642,22 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePollEvent<'cal
             }
         }
 
-        // 3. Check ShareEvent
+        // 3. Check PingEvent
+        if let Ok(mut lock) = state.ping_rx.lock() {
+            if let Some(rx) = lock.as_mut() {
+                if let Ok(event) = rx.try_recv() {
+                    let msg = match event {
+                        PingEvent::Received { device_id, message } => {
+                            format!("PING|{device_id}|{message}")
+                        }
+                    };
+                    let jstr = JString::from_str(env, msg)?;
+                    return Ok(jstr.into_raw());
+                }
+            }
+        }
+
+        // 4. Check ShareEvent
         if let Ok(mut lock) = state.share_rx.lock() {
             if let Some(rx) = lock.as_mut() {
                 if let Ok(share_event) = rx.try_recv() {

@@ -9,9 +9,11 @@
 //! receive it. The negotiation happens during the handshake, so a plugin
 //! that is not usable is never even offered to the user.
 
+pub mod battery;
 pub mod clipboard;
 pub mod findmyphone;
 pub mod notification;
+pub mod ping;
 pub mod share;
 
 use std::sync::Arc;

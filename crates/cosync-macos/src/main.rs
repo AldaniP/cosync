@@ -107,6 +107,17 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
     builder = builder.plugin(Box::new(findmyphone.clone()));
     let mut ring_rx = findmyphone.subscribe();
 
+    let battery = cosync_core::plugin::battery::BatteryPlugin::new();
+    builder = builder.plugin(Box::new(battery.clone()));
+    let mut battery_rx = battery.subscribe();
+
+    let ping = cosync_core::plugin::ping::PingPlugin::new();
+    builder = builder.plugin(Box::new(ping.clone()));
+    let mut ping_rx = ping.subscribe();
+
+    // The last battery each device reported, as the menu shows it.
+    let mut batteries: Vec<(String, String)> = Vec::new();
+
     let mut node = builder.start().await?;
     let mut events = node.take_events().expect("the node hands out its events");
 
@@ -123,6 +134,8 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
     let mut pending_pairings: Vec<(String, String)> = Vec::new();
     let mut share_rx_active = true;
     let mut ring_rx_active = true;
+    let mut battery_rx_active = true;
+    let mut ping_rx_active = true;
     let mut notif_rx_active = true;
 
     loop {
@@ -219,6 +232,46 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                     }
                 }
             }
+            battery = battery_rx.recv(), if battery_rx_active => {
+                match battery {
+                    Ok(cosync_core::plugin::battery::BatteryEvent::Status { device_id, status }) => {
+                        tracing::info!("battery of {device_id}: {}", status.label());
+
+                        batteries.retain(|(id, _)| id != &device_id);
+                        batteries.push((device_id, status.label()));
+
+                        menu::publish(MenuState {
+                            devices: devices.clone(),
+                            batteries: batteries.clone(),
+                            pending_pairings: pending_pairings.clone(),
+                            status: String::new(),
+                        });
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
+                        tracing::warn!("battery event stream lagged by {missed} events");
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        battery_rx_active = false;
+                    }
+                }
+            }
+
+            ping = ping_rx.recv(), if ping_rx_active => {
+                match ping {
+                    Ok(cosync_core::plugin::ping::PingEvent::Received { device_id, message }) => {
+                        tracing::info!("ping from {device_id}: {message}");
+                        let sender = device_name(&device_id).unwrap_or_else(|| device_id.clone());
+                        show_notification(&format!("CoSync: ping from {sender}"), &message);
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
+                        tracing::warn!("ping event stream lagged by {missed} events");
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        ping_rx_active = false;
+                    }
+                }
+            }
+
             ring = ring_rx.recv(), if ring_rx_active => {
                 match ring {
                     Ok(cosync_core::plugin::findmyphone::FindMyPhoneEvent::Ring { device_id }) => {
@@ -266,6 +319,7 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
 
                 menu::publish(MenuState {
                     devices: devices.clone(),
+                    batteries: batteries.clone(),
                     pending_pairings: pending_pairings.clone(),
                     status: String::new(),
                 });
@@ -308,6 +362,7 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                             pending_pairings.retain(|(id, _)| id != &device_id);
                             menu::publish(MenuState {
                                 devices: devices.clone(),
+                                batteries: batteries.clone(),
                                 pending_pairings: pending_pairings.clone(),
                                 status: String::new(),
                             });
@@ -319,6 +374,7 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                         pending_pairings.retain(|(id, _)| id != &device_id);
                         menu::publish(MenuState {
                             devices: devices.clone(),
+                            batteries: batteries.clone(),
                             pending_pairings: pending_pairings.clone(),
                             status: String::new(),
                         });
@@ -327,6 +383,13 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                         tracing::info!("ringing {device_id}");
                         if let Err(error) = findmyphone.ring(&node.plugin_sender(), &device_id) {
                             tracing::warn!("could not ring {device_id}: {error}");
+                        }
+                    }
+                    Action::PingDevice(device_id) => {
+                        tracing::info!("pinging {device_id}");
+                        let message = format!("Ping from {}", host_name());
+                        if let Err(error) = ping.ping(&node.plugin_sender(), &device_id, &message) {
+                            tracing::warn!("could not ping {device_id}: {error}");
                         }
                     }
                     Action::ForgetDevice(device_id) => {
@@ -528,6 +591,13 @@ fn init_logging() {
         .with_target(false)
         .with_max_level(level)
         .try_init();
+}
+
+/// The name of a device, if it is known.
+#[cfg(target_os = "macos")]
+fn device_name(device_id: &str) -> Option<String> {
+    let trust = cosync_core::device::TrustStore::load(&trust_store_path().ok()?).ok()?;
+    trust.get(device_id).map(|peer| peer.name.clone())
 }
 
 /// The name of this machine.

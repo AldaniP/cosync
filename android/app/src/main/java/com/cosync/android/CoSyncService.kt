@@ -9,6 +9,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.media.AudioAttributes
 import android.media.Ringtone
 import android.media.RingtoneManager
@@ -55,6 +57,7 @@ class CoSyncService : Service() {
         const val ACTION_START_PAIRING = "com.cosync.android.action.START_PAIRING"
         const val ACTION_FORGET_DEVICE = "com.cosync.android.action.FORGET_DEVICE"
         const val ACTION_SEND_FILE = "com.cosync.android.action.SEND_FILE"
+        const val ACTION_SEND_PING = "com.cosync.android.action.SEND_PING"
         const val ACTION_CONFIRM_CODE_PAIRING = "com.cosync.android.action.CONFIRM_CODE_PAIRING"
         const val EXTRA_CLIPBOARD_TEXT = "extra_clipboard_text"
         const val EXTRA_DEVICE_ID = "extra_device_id"
@@ -103,6 +106,11 @@ class CoSyncService : Service() {
         /** Removes a device, so it has to be paired again. */
         fun forgetDevice(context: Context, deviceId: String) {
             sendDeviceCommand(context, ACTION_FORGET_DEVICE, deviceId)
+        }
+
+        /** Pings one device. */
+        fun sendPing(context: Context, deviceId: String) {
+            sendDeviceCommand(context, ACTION_SEND_PING, deviceId)
         }
 
         /** Sends a file to one device. */
@@ -216,6 +224,18 @@ class CoSyncService : Service() {
                 }
                 return START_STICKY
             }
+            ACTION_SEND_PING -> {
+                startInForeground()
+                val deviceId = intent.getStringExtra(EXTRA_DEVICE_ID) ?: ""
+                if (deviceId.isNotEmpty()) {
+                    serviceScope.launch {
+                        if (ensureNodeStarted().await()) {
+                            CoSyncNative.nativeSendPing(deviceId)
+                        }
+                    }
+                }
+                return START_STICKY
+            }
             ACTION_SEND_FILE -> {
                 startInForeground()
                 val deviceId = intent.getStringExtra(EXTRA_DEVICE_ID) ?: ""
@@ -294,10 +314,45 @@ class CoSyncService : Service() {
             val deviceId = CoSyncNative.nativeGetDeviceId()
             Log.i(TAG, "CoSync node running. Device ID: $deviceId")
 
+            startBatteryReporting()
+
             // Start polling loop (only one instance per node lifecycle)
             pollEvents()
         }
         return current
+    }
+
+    /**
+     * Tells the peers what this phone's battery is doing, once a minute.
+     *
+     * A phone is the device whose battery matters, and the report is a tiny
+     * packet, so it simply repeats: a lost one costs nothing.
+     */
+    private fun startBatteryReporting() {
+        serviceScope.launch {
+            val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+
+            while (isActive) {
+                try {
+                    val manager = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+                    val level = manager
+                        .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                        .coerceIn(0, 100)
+
+                    val sticky = registerReceiver(null, filter)
+                    val status = sticky?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+                    val charging =
+                        status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                            status == BatteryManager.BATTERY_STATUS_FULL
+
+                    CoSyncNative.nativeSendBattery(level, charging)
+                } catch (e: Exception) {
+                    Log.e(TAG, "could not report the battery", e)
+                }
+
+                delay(60_000)
+            }
+        }
     }
 
     private suspend fun pollEvents() {
@@ -354,6 +409,11 @@ class CoSyncService : Service() {
                     index += 5
                 }
                 CoSyncStatus.devices(devices)
+            }
+            "PING" -> {
+                val deviceId = parts.getOrNull(1) ?: ""
+                val message = parts.drop(2).joinToString("|").ifEmpty { "Ping!" }
+                showToastNotification("Ping from ${deviceId.take(8)}", message)
             }
             "FIND_MY_PHONE" -> {
                 val deviceId = parts.getOrNull(1) ?: ""

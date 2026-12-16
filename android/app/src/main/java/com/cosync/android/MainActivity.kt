@@ -376,6 +376,13 @@ class MainActivity : AppCompatActivity() {
                 openFileForDevice.launch(arrayOf("*/*"))
             }
 
+            val ping = row.findViewById<Button>(R.id.btnPing)
+            ping.isEnabled = device.connected
+            ping.visibility = if (device.connected) View.VISIBLE else View.GONE
+            ping.setOnClickListener {
+                CoSyncService.sendPing(this, device.deviceId)
+            }
+
             row.findViewById<Button>(R.id.btnForget).setOnClickListener {
                 AlertDialog.Builder(this)
                     .setTitle("Forget ${device.name}?")

@@ -36,6 +36,8 @@ pub enum Action {
     ForgetDevice(String),
     /// Ask a device to make a sound.
     RingDevice(String),
+    /// Send a ping to a device.
+    PingDevice(String),
     /// Check for application updates.
     CheckForUpdates,
     /// Pair with a device by typing a code.
@@ -65,6 +67,8 @@ const DEVICE_FILE: isize = 1;
 const DEVICE_FORGET: isize = 2;
 /// The offset of "ring device" inside a device's range.
 const DEVICE_RING: isize = 3;
+/// The offset of "ping device" inside a device's range.
+const DEVICE_PING: isize = 4;
 
 /// Set when the user asked the application to stop.
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -74,6 +78,8 @@ static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 pub struct MenuState {
     /// The devices that are connected or were paired.
     pub devices: Vec<DeviceEntry>,
+    /// The last battery each device reported: (device id, label).
+    pub batteries: Vec<(String, String)>,
     /// Pending pairing requests: (device_id, code).
     pub pending_pairings: Vec<(String, String)>,
     /// The device whose clipboard is shown in the menu title, if any.
@@ -185,6 +191,7 @@ define_class!(
                     DEVICE_FILE => Action::SendFileTo(device.device_id.clone()),
                     DEVICE_FORGET => Action::ForgetDevice(device.device_id.clone()),
                     DEVICE_RING => Action::RingDevice(device.device_id.clone()),
+                    DEVICE_PING => Action::PingDevice(device.device_id.clone()),
                     _ => return,
                 }
             } else if (3000..4000).contains(&tag) {
@@ -437,6 +444,16 @@ fn rebuild() {
                 submenu.addItem(&action_item(mtm, "Send Clipboard", base + DEVICE_COPY));
                 submenu.addItem(&action_item(mtm, "Send File...", base + DEVICE_FILE));
                 submenu.addItem(&action_item(mtm, "Ring Device", base + DEVICE_RING));
+                submenu.addItem(&action_item(mtm, "Ping Device", base + DEVICE_PING));
+
+                if let Some((_, label)) = state
+                    .batteries
+                    .iter()
+                    .find(|(id, _)| id == &device.device_id)
+                {
+                    submenu.addItem(&disabled_item(mtm, &format!("Battery: {label}")));
+                }
+
                 submenu.addItem(&NSMenuItem::separatorItem(mtm));
             }
 
@@ -474,6 +491,12 @@ fn signature_of(state: &MenuState) -> String {
         signature.push_str(&device.name);
         signature.push('|');
         signature.push_str(if device.connected { "up" } else { "down" });
+    }
+    for (device_id, label) in &state.batteries {
+        signature.push('\n');
+        signature.push_str(device_id);
+        signature.push('@');
+        signature.push_str(label);
     }
     signature
 }
