@@ -12,6 +12,9 @@
 mod clipboard;
 #[cfg(target_os = "macos")]
 mod inject;
+
+/// Playback commands for the system media session.
+mod mediaremote;
 #[cfg(target_os = "macos")]
 mod menu;
 #[cfg(target_os = "macos")]
@@ -901,14 +904,26 @@ fn ensure_accessibility() -> bool {
 fn run_media_command(command: cosync_core::plugin::media::MediaCommand) {
     use cosync_core::plugin::media::MediaCommand;
 
+    // The command goes to the system media session, so it reaches Music,
+    // Spotify, VLC and a YouTube tab in a browser alike, and needs no
+    // Accessibility permission. An AppleScript command only ever reached the
+    // app it named, which is why a browser player ignored it.
+    let remote = match command {
+        MediaCommand::Play | MediaCommand::Pause => mediaremote::TOGGLE_PLAY_PAUSE,
+        MediaCommand::Next => mediaremote::NEXT_TRACK,
+        MediaCommand::Previous => mediaremote::PREVIOUS_TRACK,
+        MediaCommand::Stop => mediaremote::STOP,
+    };
+
+    if mediaremote::send(remote) {
+        return;
+    }
+
+    // Fallback: a synthetic media key, which needs Accessibility.
     if !ensure_accessibility() {
         return;
     }
 
-    // The system media keys reach whichever app owns the now-playing
-    // session, so they work for Music, Spotify, VLC and a YouTube tab in a
-    // browser alike. An AppleScript command only ever reached the app it
-    // named, which is why a browser player ignored it.
     let key = match command {
         MediaCommand::Play | MediaCommand::Pause | MediaCommand::Stop => inject::NX_KEYTYPE_PLAY,
         MediaCommand::Next => inject::NX_KEYTYPE_NEXT,
