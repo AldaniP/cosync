@@ -14,6 +14,7 @@ mod clipboard;
 mod inject;
 
 /// Playback commands for the system media session.
+#[cfg(target_os = "macos")]
 mod mediaremote;
 #[cfg(target_os = "macos")]
 mod menu;
