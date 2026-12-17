@@ -93,6 +93,67 @@ pub fn write_secret(path: &Path, contents: &[u8]) -> Result<()> {
     })
 }
 
+/// An exclusive lock on a data file, released when it is dropped.
+#[derive(Debug)]
+pub struct FileLock {
+    #[cfg(unix)]
+    _file: fs::File,
+}
+
+/// Takes an exclusive advisory lock for `path`.
+///
+/// The lock lives on a sibling `.lock` file, so it also works when the data
+/// file does not exist yet. Several processes edit the same stores (the node,
+/// the CLI, the menu bar app); without the lock the last writer wins and the
+/// other one's change is lost.
+///
+/// # Errors
+///
+/// Returns an error when the lock file cannot be opened or locked.
+#[cfg(unix)]
+#[allow(unsafe_code)] // flock is the only file lock the standard library lacks
+pub fn lock(path: &Path) -> Result<FileLock> {
+    use std::os::unix::io::AsRawFd;
+
+    if let Some(parent) = path.parent() {
+        ensure_dir(parent)?;
+    }
+
+    let lock_path = path.with_extension("lock");
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|source| StoreError::Io {
+            path: lock_path.display().to_string(),
+            source,
+        })?;
+
+    // SAFETY: the descriptor belongs to `file`, which the guard keeps open
+    // until the lock is released.
+    let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+    if result != 0 {
+        return Err(StoreError::Io {
+            path: lock_path.display().to_string(),
+            source: std::io::Error::last_os_error(),
+        });
+    }
+
+    Ok(FileLock { _file: file })
+}
+
+/// Takes an exclusive lock, or nothing where the platform has no `flock`.
+///
+/// # Errors
+///
+/// Never fails on these platforms.
+#[cfg(not(unix))]
+pub fn lock(_path: &Path) -> Result<FileLock> {
+    Ok(FileLock {})
+}
+
 /// Reads a file that holds secret material.
 ///
 /// # Errors

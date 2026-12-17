@@ -175,6 +175,7 @@ dependencies = [
  "hmac",
  "if-addrs",
  "jni",
+ "libc",
  "rumqttc",
  "rustls",
  "sha2",

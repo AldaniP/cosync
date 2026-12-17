@@ -227,34 +227,43 @@ define_class!(
                 let index = offset / 10;
                 let what = offset % 10;
 
-                let devices = current().devices;
-                let Some(device) = usize::try_from(index)
+                // The menu was built from a snapshot of the device list. The
+                // live list can be re-ordered (a connect or disconnect sorts
+                // it again) while the menu is open, so the click has to be
+                // resolved against the snapshot it was displayed from.
+                let devices = shared()
+                    .displayed_peers
+                    .lock()
+                    .map(|peers| peers.clone())
+                    .unwrap_or_default();
+                let Some(device_id) = usize::try_from(index)
                     .ok()
                     .and_then(|index| devices.get(index))
                 else {
                     return;
                 };
+                let device_id = device_id.clone();
 
                 match what {
-                    DEVICE_COPY => Action::CopyTo(device.device_id.clone()),
-                    DEVICE_FILE => Action::SendFileTo(device.device_id.clone()),
-                    DEVICE_FORGET => Action::ForgetDevice(device.device_id.clone()),
-                    DEVICE_RING => Action::RingDevice(device.device_id.clone()),
-                    DEVICE_PING => Action::PingDevice(device.device_id.clone()),
+                    DEVICE_COPY => Action::CopyTo(device_id),
+                    DEVICE_FILE => Action::SendFileTo(device_id),
+                    DEVICE_FORGET => Action::ForgetDevice(device_id),
+                    DEVICE_RING => Action::RingDevice(device_id),
+                    DEVICE_PING => Action::PingDevice(device_id),
                     DEVICE_PLAY_PAUSE => Action::MediaCommand {
-                        device_id: device.device_id.clone(),
+                        device_id,
                         command: "play",
                     },
                     DEVICE_NEXT => Action::MediaCommand {
-                        device_id: device.device_id.clone(),
+                        device_id,
                         command: "next",
                     },
                     DEVICE_PREVIOUS => Action::MediaCommand {
-                        device_id: device.device_id.clone(),
+                        device_id,
                         command: "previous",
                     },
-                    DEVICE_LOCK => Action::LockDevice(device.device_id.clone()),
-                    DEVICE_NOTIFY => Action::SendNotification(device.device_id.clone()),
+                    DEVICE_LOCK => Action::LockDevice(device_id),
+                    DEVICE_NOTIFY => Action::SendNotification(device_id),
                     _ => return,
                 }
             } else if (3000..4000).contains(&tag) {
@@ -461,24 +470,30 @@ fn rebuild() {
             .collect();
     }
 
+    let connected = state
+        .devices
+        .iter()
+        .filter(|device| device.connected)
+        .count();
     let title = if state.status.is_empty() {
-        "CoSync".to_owned()
+        format!(
+            "CoSync · {connected} device{} connected",
+            if connected == 1 { "" } else { "s" }
+        )
     } else {
-        format!("CoSync - {}", state.status)
+        format!("CoSync · {}", state.status)
     };
     menu.addItem(&disabled_item(mtm, &title));
 
     menu.addItem(&NSMenuItem::separatorItem(mtm));
 
     if !state.pending_pairings.is_empty() {
-        menu.addItem(&disabled_item(mtm, "Pairing Requests:"));
+        menu.addItem(&disabled_item(mtm, "PAIRING REQUESTS"));
         for (index, (device_id, code)) in state.pending_pairings.iter().enumerate() {
-            let short_id = if device_id.len() > 8 {
-                &device_id[..8]
-            } else {
-                device_id
-            };
-            let desc = format!("Pairing with {short_id} - Verify code {code} matches other device");
+            // Char based: a device id is ASCII today, but a byte slice
+            // would panic if that ever changed.
+            let short_id: String = device_id.chars().take(8).collect();
+            let desc = format!("Pairing with {short_id} · code {code}");
             menu.addItem(&disabled_item(mtm, &desc));
             let accept_title = format!("  Confirm Pairing ({code})");
             menu.addItem(&action_item(mtm, &accept_title, 2000 + index as isize));
@@ -491,7 +506,7 @@ fn rebuild() {
     if state.devices.is_empty() {
         menu.addItem(&disabled_item(mtm, "No devices yet"));
     } else {
-        menu.addItem(&disabled_item(mtm, "Devices:"));
+        menu.addItem(&disabled_item(mtm, "DEVICES"));
 
         for (index, device) in state.devices.iter().enumerate() {
             let base = DEVICE_TAG_BASE + index as isize * 10;
@@ -571,7 +586,7 @@ fn rebuild() {
             .iter()
             .find(|device| device.device_id == device_id)
             .map(|device| device.name.clone())
-            .unwrap_or_else(|| device_id[..8.min(device_id.len())].to_owned());
+            .unwrap_or_else(|| device_id.chars().take(8).collect());
         menu.addItem(&action_item(
             mtm,
             &format!("Stop Ringing ({name})"),
@@ -582,6 +597,10 @@ fn rebuild() {
     menu.addItem(&action_item(mtm, "Show Pairing Code...", PAIR_SHOW_TAG));
     menu.addItem(&action_item(mtm, "Pair with Code...", PAIR_TAG));
     menu.addItem(&action_item(mtm, "Check for Updates...", UPDATE_TAG));
+    menu.addItem(&disabled_item(
+        mtm,
+        &format!("CoSync v{}", env!("CARGO_PKG_VERSION")),
+    ));
     menu.addItem(&action_item(mtm, "Quit CoSync", QUIT_TAG));
 }
 

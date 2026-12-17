@@ -337,11 +337,11 @@ impl WanHandshake {
         hkdf.expand(b"file-transfer", &mut files)
             .map_err(|e| CryptoError::KeyDerivation(e.to_string()))?;
 
-        // The code comes from the pair secret, so the relay cannot compute it.
-        let mut transcript = Vec::with_capacity(SALT_LEN * 2);
-        transcript.extend_from_slice(&client_salt);
-        transcript.extend_from_slice(&server_salt);
-        let sas = short_auth_string(&transcript)?;
+        // The code covers the pair secret, the ephemeral agreement and both
+        // salts, so the relay - which sees the salts but knows neither
+        // secret - cannot compute it, and a man in the middle cannot make
+        // both screens agree.
+        let sas = short_auth_string(&ikm)?;
 
         Ok((
             Session::new(self.role(), client_to_server, server_to_client, files),

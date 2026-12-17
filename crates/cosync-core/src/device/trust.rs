@@ -86,6 +86,25 @@ impl TrustStore {
         write_secret(path, &bytes)
     }
 
+    /// Applies a change to the store on disk under an exclusive lock.
+    ///
+    /// The node, the CLI and the menu bar app all edit the same file. Without
+    /// the lock the last writer wins and the other one's change is lost.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file cannot be locked, read or written.
+    pub fn update<T, F>(path: &Path, change: F) -> Result<(Self, T)>
+    where
+        F: FnOnce(&mut Self) -> T,
+    {
+        let _guard = crate::store::secure::lock(path)?;
+        let mut store = Self::load(path)?;
+        let outcome = change(&mut store);
+        store.save(path)?;
+        Ok((store, outcome))
+    }
+
     /// Pins a peer, replacing any previous entry for the same identifier.
     pub fn pin(&mut self, peer: TrustedPeer) {
         self.peers.insert(peer.device_id.clone(), peer);
@@ -374,6 +393,28 @@ mod tests {
 
         let store = TrustStore::load(&dir.join("trust.store")).expect("loads");
         assert!(store.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_applies_and_persists_a_change() {
+        let dir = std::env::temp_dir().join(format!("cosync-trust-update-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("trust.store");
+
+        let (store, pinned) = TrustStore::update(&path, |store| {
+            store.pin(peer("aaaa"));
+            store.is_trusted("aaaa")
+        })
+        .expect("updates");
+
+        assert!(pinned);
+        assert!(store.is_trusted("aaaa"));
+
+        // The next process sees it, so the change really reached the file.
+        let reloaded = TrustStore::load(&path).expect("loads");
+        assert!(reloaded.is_trusted("aaaa"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

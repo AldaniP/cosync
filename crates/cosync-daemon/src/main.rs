@@ -105,6 +105,24 @@ fn init_logging() {
 
 /// The name of this machine, used as the device name by default.
 fn host_name() -> String {
+    // `HOSTNAME` is a shell variable and is usually not exported, so the
+    // system name is asked for first.
+    let mut buffer = [0u8; 256];
+    // SAFETY: the buffer is valid for the length that is passed.
+    let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
+    if result == 0 {
+        let end = buffer
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(buffer.len());
+        if let Ok(name) = std::str::from_utf8(&buffer[..end]) {
+            let name = name.trim_end_matches(".local");
+            if !name.is_empty() {
+                return name.to_owned();
+            }
+        }
+    }
+
     std::env::var("HOSTNAME")
         .ok()
         .filter(|name| !name.is_empty())
@@ -144,7 +162,7 @@ fn cmd_trust(args: &[String]) -> Result<()> {
     };
 
     let path = cosync_core::store::trust_store_path()?;
-    let mut store = cosync_core::device::TrustStore::load(&path)?;
+    let store = cosync_core::device::TrustStore::load(&path)?;
 
     match action {
         "list" => {
@@ -164,8 +182,10 @@ fn cmd_trust(args: &[String]) -> Result<()> {
         }
         "remove" => {
             let device_id = rest.first().context("trust remove: expected a device id")?;
-            if store.unpin(device_id) {
-                store.save(&path)?;
+            // Locked: the node may be writing the same file right now.
+            let (_store, removed) =
+                cosync_core::device::TrustStore::update(&path, |store| store.unpin(device_id))?;
+            if removed {
                 println!("removed {device_id}");
             } else {
                 println!("{device_id} was not paired");
@@ -328,12 +348,19 @@ async fn cmd_send(target: &str, path: &str) -> Result<()> {
         bail!("file not found: {path}");
     }
     let abs_path = std::fs::canonicalize(file_path)?;
+    let path_text = abs_path.display().to_string();
+
+    // The command is a single line: a file name with a line break in it
+    // would be cut in half by the daemon.
+    if path_text.contains(['\n', '\r']) {
+        bail!("a file name with a line break cannot be sent over the daemon socket");
+    }
 
     let mut stream = tokio::net::UnixStream::connect(&sock_path)
         .await
         .context("could not connect to running cosync daemon")?;
 
-    let cmd = format!("SEND {} {}\n", target, abs_path.display());
+    let cmd = format!("SEND {} {}\n", target, path_text);
     stream.write_all(cmd.as_bytes()).await?;
 
     let mut reader = BufReader::new(stream);

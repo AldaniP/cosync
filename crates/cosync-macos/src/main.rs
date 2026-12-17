@@ -173,12 +173,13 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                 if played != mac_media {
                     mac_media = played.clone();
 
-                    if let Some(now_playing) = played {
-                        let sender = node.plugin_sender();
-                        for peer in node.peers() {
-                            if let Err(error) = media.send_info(&sender, &peer.device_id, &now_playing) {
-                                tracing::warn!("could not report the media: {error}");
-                            }
+                    // A player that stopped is reported too, as an empty
+                    // state, so the peer does not keep showing a stale track.
+                    let now_playing = played.unwrap_or_default();
+                    let sender = node.plugin_sender();
+                    for peer in node.peers() {
+                        if let Err(error) = media.send_info(&sender, &peer.device_id, &now_playing) {
+                            tracing::warn!("could not report the media: {error}");
                         }
                     }
                 }
@@ -342,7 +343,11 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                     }
                     Ok(cosync_core::plugin::media::MediaEvent::Command { device_id, command }) => {
                         tracing::info!("{device_id} asked for {command:?}");
-                        run_media_command(command);
+                        // osascript can block (an Automation prompt, a slow
+                        // player), so it runs off the runtime workers.
+                        tokio::task::spawn_blocking(move || run_media_command(command))
+                            .await
+                            .ok();
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
                         tracing::warn!("media event stream lagged by {missed} events");
@@ -420,6 +425,8 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                     }
                     Ok(cosync_core::plugin::findmyphone::FindMyPhoneEvent::Stop { device_id }) => {
                         tracing::info!("stop requested by {device_id}");
+                        // The ring is over, so the "Stop Ringing" item goes.
+                        menu::set_ringing(None);
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
                         tracing::warn!("ring event stream lagged by {missed} events");
@@ -648,6 +655,20 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
 /// The other device shows the code; nothing needs to be on the same network.
 #[cfg(target_os = "macos")]
 async fn pair_with_code(show_code: bool) -> Result<()> {
+    let outcome = pair_with_code_inner(show_code).await;
+
+    // The status line must not keep showing a code that is no longer valid:
+    // it is cleared on every exit, success or not.
+    let mut state = menu::current();
+    state.status = String::new();
+    menu::publish(state);
+
+    outcome
+}
+
+/// The pairing itself; the caller clears the status line afterwards.
+#[cfg(target_os = "macos")]
+async fn pair_with_code_inner(show_code: bool) -> Result<()> {
     use std::time::Duration;
 
     let typed = if show_code {
@@ -675,7 +696,6 @@ async fn pair_with_code(show_code: bool) -> Result<()> {
 
     let identity = load_or_create(&identity_path()?)?;
     let trust_path = trust_store_path()?;
-    let mut trust = TrustStore::load(&trust_path)?;
 
     let name = host_name();
     let request = cosync_core::pairing::PairingRequest {
@@ -695,23 +715,21 @@ async fn pair_with_code(show_code: bool) -> Result<()> {
     })
     .await?;
 
-    trust.pin(TrustedPeer {
-        device_id: peer.device_id.clone(),
-        signing_public: peer.signing_public,
-        agreement_public: peer.agreement_public,
-        name: peer.name.clone(),
-        device_type: peer.device_type,
-        paired_at: now_seconds(),
-    });
-    trust.save(&trust_path)?;
+    // Locked: the node may be writing the same file right now.
+    TrustStore::update(&trust_path, |trust| {
+        trust.pin(TrustedPeer {
+            device_id: peer.device_id.clone(),
+            signing_public: peer.signing_public,
+            agreement_public: peer.agreement_public,
+            name: peer.name.clone(),
+            device_type: peer.device_type,
+            paired_at: now_seconds(),
+        });
+    })?;
 
     // The node reads the trust store again every few seconds, so the new
     // device is picked up without a restart.
     show_notification("CoSync", &format!("Paired with {}", peer.name));
-
-    let mut state = menu::current();
-    state.status = String::new();
-    menu::publish(state);
 
     Ok(())
 }
@@ -926,6 +944,25 @@ fn device_name(device_id: &str) -> Option<String> {
 /// The name of this machine.
 #[cfg(target_os = "macos")]
 fn host_name() -> String {
+    // `HOSTNAME` is a shell variable and is usually not exported, and a GUI
+    // app started from Finder has almost no environment at all, so the name
+    // comes from the system first.
+    let mut buffer = [0u8; 256];
+    // SAFETY: the buffer is valid for the length that is passed.
+    let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
+    if result == 0 {
+        let end = buffer
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(buffer.len());
+        if let Ok(name) = std::str::from_utf8(&buffer[..end]) {
+            let name = name.trim_end_matches(".local");
+            if !name.is_empty() {
+                return name.to_owned();
+            }
+        }
+    }
+
     std::env::var("HOSTNAME")
         .ok()
         .filter(|name| !name.is_empty())
@@ -938,8 +975,23 @@ fn host_name() -> String {
 static NOTIF_SEMAPHORE: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> =
     std::sync::OnceLock::new();
 
+/// Whether the notification authorization prompt was already shown.
+#[cfg(target_os = "macos")]
+static NOTIF_AUTH_REQUESTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(target_os = "macos")]
 fn show_notification(title: &str, message: &str) {
+    // `UNUserNotificationCenter` requires a bundle identifier. A process
+    // that runs outside an `.app` bundle (a plain `cargo run` binary) makes
+    // it raise an Objective-C exception that Rust cannot catch, so the
+    // process would abort. The bundle is checked first and the fallback is
+    // used when it is missing.
+    if !runs_in_app_bundle() {
+        show_notification_osascript(title, message);
+        return;
+    }
+
     use objc2_foundation::NSString;
     use objc2_user_notifications::{
         UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest,
@@ -958,14 +1010,18 @@ fn show_notification(title: &str, message: &str) {
     // appears as CoSync with the app's own icon instead of as Script Editor.
     let center = UNUserNotificationCenter::currentNotificationCenter();
 
-    // The first call shows the system prompt, later ones answer at once.
-    let handler = block2::RcBlock::new(
-        |_granted: objc2::runtime::Bool, _error: *mut objc2_foundation::NSError| {},
-    );
-    center.requestAuthorizationWithOptions_completionHandler(
-        UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
-        &handler,
-    );
+    // The system prompt is shown once. Asking again for every notification
+    // races with delivery: a notification queued before the user answered
+    // could be dropped silently.
+    if !NOTIF_AUTH_REQUESTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        let handler = block2::RcBlock::new(
+            |_granted: objc2::runtime::Bool, _error: *mut objc2_foundation::NSError| {},
+        );
+        center.requestAuthorizationWithOptions_completionHandler(
+            UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+            &handler,
+        );
+    }
 
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(title));
@@ -976,11 +1032,47 @@ fn show_notification(title: &str, message: &str) {
     let request =
         UNNotificationRequest::requestWithIdentifier_content_trigger(&identifier, &content, None);
 
-    // No trigger means: deliver now. The permit is released with the call,
-    // which is enough to rate limit the burst.
-    center.addNotificationRequest_withCompletionHandler(&request, None);
+    // No trigger means: deliver now. The permit is released by the completion
+    // handler, i.e. when the system is done with the request, not when it was
+    // merely queued. The handler runs more than once in theory, so the permit
+    // sits behind a mutex and is taken at most once.
+    let permit = std::sync::Mutex::new(Some(permit));
+    let done = block2::RcBlock::new(move |_error: *mut objc2_foundation::NSError| {
+        if let Ok(mut slot) = permit.lock() {
+            drop(slot.take());
+        }
+    });
+    center.addNotificationRequest_withCompletionHandler(&request, Some(&done));
+}
 
-    drop(permit);
+/// Whether the process runs inside an `.app` bundle.
+///
+/// `UNUserNotificationCenter` needs one: without a bundle identifier it
+/// raises an exception that aborts the process.
+#[cfg(target_os = "macos")]
+fn runs_in_app_bundle() -> bool {
+    use objc2_foundation::NSBundle;
+
+    NSBundle::mainBundle().bundleIdentifier().is_some()
+}
+
+/// Shows a notification through `osascript`, for a process without a bundle.
+///
+/// The title and the message are passed as arguments, never pasted into the
+/// script, so nothing from the network can become AppleScript code.
+#[cfg(target_os = "macos")]
+fn show_notification_osascript(title: &str, message: &str) {
+    let script = r#"on run argv
+display notification (item 2 of argv) with title (item 1 of argv)
+end run"#;
+
+    let _ = std::process::Command::new("osascript")
+        .arg("-e")
+        .arg(script)
+        .arg("--")
+        .arg(title)
+        .arg(message)
+        .status();
 }
 
 #[cfg(target_os = "macos")]
@@ -999,15 +1091,34 @@ fn cancel_picker() {
 /// Prompts the user to pick a file using the macOS native open panel.
 #[cfg(target_os = "macos")]
 fn pick_file() -> Option<std::path::PathBuf> {
-    let child = std::process::Command::new("osascript")
+    use std::sync::atomic::Ordering;
+
+    // Only one picker at a time: two dialogs would fight over the pid slot.
+    if PICKER_PID.load(Ordering::SeqCst) != 0 {
+        return None;
+    }
+
+    let mut child = std::process::Command::new("osascript")
         .arg("-e")
         .arg("POSIX path of (choose file with prompt \"CoSync: Select file to send\")")
         .stdout(std::process::Stdio::piped())
         .spawn()
         .ok()?;
-    PICKER_PID.store(child.id(), std::sync::atomic::Ordering::SeqCst);
+
+    let pid = child.id();
+    if PICKER_PID
+        .compare_exchange(0, pid, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        // Another picker won the race: this one is redundant.
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    }
+
     let output = child.wait_with_output().ok();
-    PICKER_PID.store(0, std::sync::atomic::Ordering::SeqCst);
+    // Only clear our own entry: cancel_picker may have taken it already.
+    let _ = PICKER_PID.compare_exchange(pid, 0, Ordering::SeqCst, Ordering::SeqCst);
 
     if let Some(output) = output {
         if output.status.success() {

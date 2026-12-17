@@ -8,6 +8,13 @@
 //! the settings pane is opened once.
 
 use std::ffi::c_void;
+use std::sync::Mutex;
+
+/// The fractional scroll that has not been sent yet.
+///
+/// Trackpads report deltas below one line; truncating each event would drop
+/// them all. The remainder is carried to the next event instead.
+static SCROLL_REMAINDER: Mutex<(f64, f64)> = Mutex::new((0.0, 0.0));
 
 /// A point in the global display coordinate space.
 #[repr(C)]
@@ -143,14 +150,32 @@ pub fn click(button: u8) {
 
 /// Scrolls by a number of lines.
 pub fn scroll(dx: f64, dy: f64) {
+    // Whole lines are sent, the fraction is kept for the next event.
+    let (lines_x, lines_y) = {
+        let Ok(mut remainder) = SCROLL_REMAINDER.lock() else {
+            return;
+        };
+        remainder.0 += dx;
+        remainder.1 += dy;
+        let lines_x = remainder.0.trunc() as i32;
+        let lines_y = remainder.1.trunc() as i32;
+        remainder.0 -= f64::from(lines_x);
+        remainder.1 -= f64::from(lines_y);
+        (lines_x, lines_y)
+    };
+
+    if lines_x == 0 && lines_y == 0 {
+        return;
+    }
+
     // SAFETY: the event is created, posted and released here.
     unsafe {
         let event = CGEventCreateScrollWheelEvent2(
             std::ptr::null(),
             SCROLL_UNIT_LINE,
             2,
-            dy as i32,
-            dx as i32,
+            lines_y,
+            lines_x,
             0,
         );
         if !event.is_null() {
@@ -160,23 +185,52 @@ pub fn scroll(dx: f64, dy: f64) {
     }
 }
 
+/// The most UTF-16 units one keyboard event carries.
+///
+/// `CGEventKeyboardSetUnicodeString` has no documented hard limit, but events
+/// with a long payload are truncated in practice, so the text goes out in
+/// small pieces.
+pub const MAX_UNICODE_CHUNK: usize = 20;
+
 /// Types text, as if it came from the keyboard.
 pub fn type_text(text: &str) {
-    let utf16: Vec<u16> = text.encode_utf16().collect();
-    if utf16.is_empty() {
+    if text.is_empty() {
         return;
     }
 
-    // SAFETY: a key-down event with no key code, whose payload is the text.
-    // The event is released here and the string outlives the call.
-    unsafe {
-        let event = CGEventCreateKeyboardEvent(std::ptr::null(), 0, true);
-        if event.is_null() {
-            return;
+    // Chunks are cut on character boundaries, so a surrogate pair is never
+    // split between two events.
+    let mut chunk: Vec<u16> = Vec::with_capacity(MAX_UNICODE_CHUNK);
+    for character in text.chars() {
+        let mut encoded = [0u16; 2];
+        let units = character.encode_utf16(&mut encoded);
+
+        if chunk.len() + units.len() > MAX_UNICODE_CHUNK && !chunk.is_empty() {
+            post_text(&chunk);
+            chunk.clear();
         }
-        CGEventKeyboardSetUnicodeString(event, utf16.len(), utf16.as_ptr());
-        CGEventPost(HID_EVENT_TAP, event);
-        CFRelease(event.cast());
+        chunk.extend_from_slice(units);
+    }
+
+    if !chunk.is_empty() {
+        post_text(&chunk);
+    }
+}
+
+/// Posts one key down and the matching key up carrying `utf16`.
+fn post_text(utf16: &[u16]) {
+    // SAFETY: both events are created, filled, posted and released here, and
+    // the string outlives the calls.
+    unsafe {
+        for pressed in [true, false] {
+            let event = CGEventCreateKeyboardEvent(std::ptr::null(), 0, pressed);
+            if event.is_null() {
+                return;
+            }
+            CGEventKeyboardSetUnicodeString(event, utf16.len(), utf16.as_ptr());
+            CGEventPost(HID_EVENT_TAP, event);
+            CFRelease(event.cast());
+        }
     }
 }
 

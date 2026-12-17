@@ -16,7 +16,6 @@
 //! * the same hash is never sent twice in a row.
 
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
@@ -26,9 +25,6 @@ use crate::transport::error::{Result, TransportError};
 
 /// The packet type used to carry clipboard contents.
 pub const CLIPBOARD_SET: &str = "cosync.clipboard.set";
-
-/// How long a value that was just received is not sent back.
-pub const ECHO_WINDOW: Duration = Duration::from_secs(2);
 
 /// The local clipboard.
 ///
@@ -101,25 +97,26 @@ impl ClipboardAccess for FileClipboard {
 #[derive(Debug, Default)]
 struct ClipboardState {
     /// The hash of the value that was last sent or received.
+    ///
+    /// A value equal to this one is never sent again: it either came from
+    /// the peer (an echo) or was already sent. The hash changes when the
+    /// clipboard holds something else, which is the only moment there is
+    /// something new to sync. A time based window would re-send the same
+    /// value every few seconds, and two devices would bounce it back and
+    /// forth forever.
     last_hash: Option<[u8; 32]>,
-    /// When that value was last sent or received.
-    last_at: Option<Instant>,
     /// The change token of the platform, when it has one.
     last_token: Option<u64>,
 }
 
 impl ClipboardState {
-    /// Whether a value with this hash was seen recently.
-    fn is_recent(&self, hash: &[u8; 32]) -> bool {
-        match (self.last_hash, self.last_at) {
-            (Some(last), Some(at)) => last == *hash && at.elapsed() < ECHO_WINDOW,
-            _ => false,
-        }
+    /// Whether this value was already seen, sent or received.
+    fn is_last(&self, hash: &[u8; 32]) -> bool {
+        self.last_hash == Some(*hash)
     }
 
     fn remember(&mut self, hash: [u8; 32]) {
         self.last_hash = Some(hash);
-        self.last_at = Some(Instant::now());
     }
 }
 
@@ -213,8 +210,9 @@ impl Plugin for ClipboardPlugin {
                 return;
             };
 
-            // A value we just received is our own echo: do not send it back.
-            if state.is_recent(&hash) {
+            // A value we just received is our own echo, and one we already
+            // sent has nothing new: do not send it again.
+            if state.is_last(&hash) {
                 return;
             }
 

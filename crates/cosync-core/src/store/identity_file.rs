@@ -67,14 +67,23 @@ pub fn save(path: &Path, identity: &DeviceIdentity) -> Result<()> {
 ///
 /// Returns an error when the file cannot be read or written.
 pub fn load_or_create(path: &Path) -> Result<DeviceIdentity> {
-    match load(path)? {
-        Some(identity) => Ok(identity),
-        None => {
-            let identity = DeviceIdentity::generate()?;
-            save(path, &identity)?;
-            Ok(identity)
-        }
+    if let Some(identity) = load(path)? {
+        return Ok(identity);
     }
+
+    // Two processes (or threads) may try to create the identity at the same
+    // time. Without the lock both would generate a seed and the second write
+    // would win, so the device id would change after a restart.
+    let _guard = crate::store::secure::lock(path)?;
+
+    // Another writer may have created it while we waited for the lock.
+    if let Some(identity) = load(path)? {
+        return Ok(identity);
+    }
+
+    let identity = DeviceIdentity::generate()?;
+    save(path, &identity)?;
+    Ok(identity)
 }
 
 #[cfg(test)]
