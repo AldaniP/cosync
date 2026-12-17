@@ -171,6 +171,7 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                 let played = tokio::task::spawn_blocking(read_mac_media).await.unwrap_or(None);
 
                 if played != mac_media {
+                    tracing::info!("local media changed: {played:?}");
                     mac_media = played.clone();
 
                     // A player that stopped is reported too, as an empty
@@ -918,8 +919,28 @@ fn run_media_command(command: cosync_core::plugin::media::MediaCommand) {
 }
 
 /// What the Mac is playing, if anything.
+///
+/// Music and Spotify are asked first, but a paused app must not hide a
+/// playing browser tab, and an app that errors (Music running without a
+/// track does) must not abort the browser scan.
 #[cfg(target_os = "macos")]
 fn read_mac_media() -> Option<cosync_core::plugin::media::NowPlaying> {
+    let app_media = read_music_or_spotify();
+
+    if app_media.as_ref().is_some_and(|now| now.playing) {
+        return app_media;
+    }
+
+    if let Some(browser_media) = read_browser_media() {
+        return Some(browser_media);
+    }
+
+    app_media
+}
+
+/// What Music or Spotify plays, if one of them runs.
+#[cfg(target_os = "macos")]
+fn read_music_or_spotify() -> Option<cosync_core::plugin::media::NowPlaying> {
     let script = r#"set out to ""
 if application "Music" is running then
     tell application "Music"
@@ -938,8 +959,7 @@ return out"#;
 
     let output = run_applescript(script)?;
     if output.is_empty() {
-        // Nothing from Music or Spotify: a browser tab may be the player.
-        return read_browser_media();
+        return None;
     }
 
     let mut parts = output.split('|');
