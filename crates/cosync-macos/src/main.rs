@@ -875,10 +875,34 @@ fn run_applescript(script: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// Makes sure events can be posted, asking for the permission once.
+///
+/// Without the Accessibility permission `CGEventPost` silently drops the
+/// event, so the user would see nothing happen.
+#[cfg(target_os = "macos")]
+fn ensure_accessibility() -> bool {
+    static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    if inject::is_trusted() {
+        return true;
+    }
+
+    tracing::warn!("media control needs the Accessibility permission");
+    if !ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        inject::request_permission();
+    }
+
+    false
+}
+
 /// Runs a media command on whichever player is active.
 #[cfg(target_os = "macos")]
 fn run_media_command(command: cosync_core::plugin::media::MediaCommand) {
     use cosync_core::plugin::media::MediaCommand;
+
+    if !ensure_accessibility() {
+        return;
+    }
 
     // The system media keys reach whichever app owns the now-playing
     // session, so they work for Music, Spotify, VLC and a YouTube tab in a
@@ -914,7 +938,8 @@ return out"#;
 
     let output = run_applescript(script)?;
     if output.is_empty() {
-        return None;
+        // Nothing from Music or Spotify: a browser tab may be the player.
+        return read_browser_media();
     }
 
     let mut parts = output.split('|');
@@ -926,6 +951,97 @@ return out"#;
         position_ms: 0,
         duration_ms: 0,
     })
+}
+
+/// The browsers that can be asked for their tabs, and the property that
+/// holds a tab's title (Safari calls it `name`).
+#[cfg(target_os = "macos")]
+const SCRIPTABLE_BROWSERS: [(&str, &str); 5] = [
+    ("Google Chrome", "title"),
+    ("Brave Browser", "title"),
+    ("Microsoft Edge", "title"),
+    ("Vivaldi", "title"),
+    ("Safari", "name"),
+];
+
+/// What a browser tab is playing, if one of them plays YouTube.
+///
+/// Music and Spotify answer through their own scripting, but a YouTube tab
+/// has no API to ask: the tab list is scanned for a player URL and the tab
+/// title is the track. It covers YouTube Music, normal videos and Shorts.
+#[cfg(target_os = "macos")]
+fn read_browser_media() -> Option<cosync_core::plugin::media::NowPlaying> {
+    for (app, title_property) in SCRIPTABLE_BROWSERS {
+        let script = format!(
+            r#"if application "{app}" is running then
+    with timeout of 3 seconds
+        tell application "{app}"
+            repeat with w in windows
+                repeat with t in tabs of w
+                    set u to URL of t
+                    if u contains "youtube.com/watch" or u contains "music.youtube.com" or u contains "youtube.com/shorts" then
+                        return ({title_property} of t) & "|" & u
+                    end if
+                end repeat
+            end repeat
+        end tell
+    end timeout
+end if
+return """#
+        );
+
+        let Some(output) = run_applescript(&script) else {
+            continue;
+        };
+        if output.is_empty() {
+            continue;
+        }
+
+        let Some((title, url)) = output.rsplit_once('|') else {
+            continue;
+        };
+        let title = clean_media_title(title);
+        if title.is_empty() {
+            continue;
+        }
+
+        // The tab title carries no artist, so the source is the artist half.
+        let artist = if url.contains("music.youtube.com") {
+            "YouTube Music"
+        } else {
+            "YouTube"
+        };
+
+        return Some(cosync_core::plugin::media::NowPlaying {
+            title,
+            artist: artist.to_owned(),
+            album: String::new(),
+            // A tab that is open but paused still looks like this; the
+            // play/pause button on the other device is a toggle anyway.
+            playing: true,
+            position_ms: 0,
+            duration_ms: 0,
+        });
+    }
+
+    None
+}
+
+/// Strips the site name from a browser tab title.
+#[cfg(target_os = "macos")]
+fn clean_media_title(title: &str) -> String {
+    let title = title.trim();
+    for suffix in [
+        " - YouTube Music",
+        " | YouTube Music",
+        " - YouTube",
+        " | YouTube",
+    ] {
+        if let Some(stripped) = title.strip_suffix(suffix) {
+            return stripped.trim().to_owned();
+        }
+    }
+    title.to_owned()
 }
 
 /// The name of a device, if it is known.
@@ -1186,4 +1302,19 @@ fn check_and_handle_updates(interactive: bool) {
 #[cfg(not(target_os = "macos"))]
 fn main() {
     eprintln!("cosync-macos is only supported on macOS");
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tab_title_loses_the_site_name() {
+        assert_eq!(
+            clean_media_title("Heat Waves | YouTube Music"),
+            "Heat Waves"
+        );
+        assert_eq!(clean_media_title("Some Video - YouTube"), "Some Video");
+        assert_eq!(clean_media_title("Just a title"), "Just a title");
+    }
 }
