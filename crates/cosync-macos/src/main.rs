@@ -875,28 +875,22 @@ fn run_applescript(script: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-/// Runs a media command on whichever player is running.
+/// Runs a media command on whichever player is active.
 #[cfg(target_os = "macos")]
 fn run_media_command(command: cosync_core::plugin::media::MediaCommand) {
     use cosync_core::plugin::media::MediaCommand;
 
-    let verb = match command {
-        MediaCommand::Play | MediaCommand::Pause => "playpause",
-        MediaCommand::Next => "next track",
-        MediaCommand::Previous => "previous track",
-        MediaCommand::Stop => "stop",
+    // The system media keys reach whichever app owns the now-playing
+    // session, so they work for Music, Spotify, VLC and a YouTube tab in a
+    // browser alike. An AppleScript command only ever reached the app it
+    // named, which is why a browser player ignored it.
+    let key = match command {
+        MediaCommand::Play | MediaCommand::Pause | MediaCommand::Stop => inject::NX_KEYTYPE_PLAY,
+        MediaCommand::Next => inject::NX_KEYTYPE_NEXT,
+        MediaCommand::Previous => inject::NX_KEYTYPE_PREVIOUS,
     };
 
-    // Both players are supported; the one that runs takes the command.
-    let script = format!(
-        r#"if application "Music" is running then
-    tell application "Music" to {verb}
-else if application "Spotify" is running then
-    tell application "Spotify" to {verb}
-end if"#
-    );
-
-    let _ = run_applescript(&script);
+    inject::media_key(key);
 }
 
 /// What the Mac is playing, if anything.

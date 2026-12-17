@@ -234,6 +234,105 @@ fn post_text(utf16: &[u16]) {
     }
 }
 
+/// NX_KEYTYPE_* from `ev_keymap.h`.
+pub const NX_KEYTYPE_PLAY: u32 = 16;
+/// Next track.
+pub const NX_KEYTYPE_NEXT: u32 = 17;
+/// Previous track.
+pub const NX_KEYTYPE_PREVIOUS: u32 = 18;
+
+/// The key-state bytes the media key events carry.
+const NX_KEYSTATE_DOWN: isize = 0xa;
+const NX_KEYSTATE_UP: isize = 0xb;
+
+/// The NSSystemDefined event type and the media key subtype.
+const NS_SYSTEM_DEFINED: isize = 14;
+const NX_SUBTYPE_MEDIA: i16 = 8;
+
+/// Packs the key code and the key state into the `data1` field.
+fn media_key_data(key: u32, state: isize) -> isize {
+    (key as isize) << 16 | state << 8
+}
+
+/// Builds the CGEvent of one media key press or release.
+///
+/// The event is an `NSSystemDefined` one: `data1` packs the key code with the
+/// key state, which is exactly what the hardware media keys send.
+///
+/// Must run on the main thread: `NSEvent` may not be created anywhere else.
+fn media_key_event(key: u32, state: isize) -> Option<CGEventRef> {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::NSPoint;
+
+    let data = media_key_data(key, state);
+
+    // SAFETY: NSEvent is an AppKit class that is linked in, and the method is
+    // called with the arguments its signature expects. The returned object is
+    // autoreleased and used only in this function.
+    let event: *mut AnyObject = unsafe {
+        msg_send![
+            objc2::class!(NSEvent),
+            otherEventWithType: NS_SYSTEM_DEFINED,
+            location: NSPoint { x: 0.0, y: 0.0 },
+            modifierFlags: data as usize,
+            timestamp: 0.0f64,
+            windowNumber: 0isize,
+            context: std::ptr::null_mut::<AnyObject>(),
+            subtype: NX_SUBTYPE_MEDIA,
+            data1: data,
+            data2: -1isize
+        ]
+    };
+
+    if event.is_null() {
+        return None;
+    }
+
+    // SAFETY: the event is alive, and its CGEvent belongs to it.
+    let cg_event: CGEventRef = unsafe { msg_send![event, CGEvent] };
+    if cg_event.is_null() {
+        None
+    } else {
+        Some(cg_event)
+    }
+}
+
+/// Posts the key press and release to the HID tap.
+fn post_media_key_now(key: u32) {
+    for state in [NX_KEYSTATE_DOWN, NX_KEYSTATE_UP] {
+        if let Some(event) = media_key_event(key, state) {
+            // SAFETY: the event is valid and posted once; posting does not
+            // take ownership of it.
+            unsafe { CGEventPost(HID_EVENT_TAP, event) };
+        }
+    }
+}
+
+/// Posts a system media key, down and up.
+///
+/// This is what the play/pause and next/previous buttons of a keyboard send,
+/// so whichever app owns the system's now-playing session reacts: Music,
+/// Spotify, VLC or a YouTube tab in a browser. An AppleScript command only
+/// reaches the app it names, which is why a browser player ignored it.
+pub fn media_key(key: u32) {
+    use block2::RcBlock;
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+
+    // `NSEvent` may only be created on the main thread, and the node runs on
+    // a worker, so the press is handed to the main queue, which is drained by
+    // the AppKit run loop.
+    let block = RcBlock::new(move || post_media_key_now(key));
+
+    // SAFETY: NSOperationQueue is a Foundation class that is linked in, and
+    // the block is kept alive until the queue has copied it.
+    unsafe {
+        let queue: *mut AnyObject = msg_send![objc2::class!(NSOperationQueue), mainQueue];
+        let _: () = msg_send![queue, addOperationWithBlock: &*block];
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,6 +349,14 @@ mod tests {
         assert_eq!(HID_EVENT_TAP, 0);
     }
 
+    #[test]
+    fn media_key_data_packs_the_key_and_the_state() {
+        // NX_KEYTYPE_PLAY is 16 and the down state is 0xa: data1 is the key
+        // in the high half and the state in the low half, as the hardware
+        // sends it.
+        assert_eq!(media_key_data(NX_KEYTYPE_PLAY, NX_KEYSTATE_DOWN), 0x10_0a00);
+        assert_eq!(media_key_data(NX_KEYTYPE_NEXT, NX_KEYSTATE_UP), 0x11_0b00);
+    }
     #[test]
     fn moving_the_pointer_moves_it() {
         // Posting events needs the Accessibility permission. When the test
