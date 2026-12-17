@@ -91,7 +91,13 @@ fn fetch_expected_checksum(info: &ReleaseInfo, asset_name: &str) -> anyhow::Resu
         .find(|asset| asset.name == name)
         .ok_or_else(|| anyhow::anyhow!("the release has no {name} asset"))?;
 
-    let path = tempfile_dir()?.join(format!("{name}.txt"));
+    let path = tempfile_dir()?.join(format!(
+        "{}.txt",
+        Path::new(&name)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("checksum")
+    ));
 
     let mut cmd = Command::new("/usr/bin/curl");
     cmd.args(["-s", "-L", "--max-time", "30", "-o"])
@@ -143,10 +149,15 @@ pub struct ReleaseInfo {
 /// Compares two semver strings (e.g. "0.1.1" vs "0.1.0" or "v1.2.0" vs "1.1.9").
 /// Returns true if `remote` is strictly newer than `current`.
 pub fn is_newer(remote: &str, current: &str) -> bool {
-    let parse_version = |s: &str| -> (Vec<u64>, Option<String>) {
+    let parse_version = |s: &str| -> (Vec<u64>, Option<Vec<String>>) {
         let clean = s.trim().trim_start_matches('v');
+        // Build metadata ("+build5") does not take part in precedence.
+        let clean = clean.split('+').next().unwrap_or(clean);
         let (num_part, prerelease) = match clean.split_once('-') {
-            Some((nums, pre)) => (nums, Some(pre.to_owned())),
+            Some((nums, pre)) => (
+                nums,
+                Some(pre.split('.').map(str::to_owned).collect::<Vec<_>>()),
+            ),
             None => (clean, None),
         };
         let nums = num_part
@@ -176,8 +187,31 @@ pub fn is_newer(remote: &str, current: &str) -> bool {
     match (r_pre, c_pre) {
         (None, Some(_)) => true, // remote is release, current is pre-release -> remote is newer
         (Some(_), None) => false, // remote is pre-release, current is release -> remote is older
-        _ => false,
+        (Some(r_pre), Some(c_pre)) => compare_prerelease(&r_pre, &c_pre).is_gt(),
+        (None, None) => false,
     }
+}
+
+/// Compares two prerelease identifier lists the way SemVer orders them.
+///
+/// Numeric identifiers compare numerically and are lower than alphanumeric
+/// ones; a shorter list is lower when everything before it is equal.
+fn compare_prerelease(a: &[String], b: &[String]) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+
+    for (left, right) in a.iter().zip(b) {
+        let ordering = match (left.parse::<u64>(), right.parse::<u64>()) {
+            (Ok(left), Ok(right)) => left.cmp(&right),
+            (Ok(_), Err(_)) => Ordering::Less,
+            (Err(_), Ok(_)) => Ordering::Greater,
+            (Err(_), Err(_)) => left.cmp(right),
+        };
+        if ordering != Ordering::Equal {
+            return ordering;
+        }
+    }
+
+    a.len().cmp(&b.len())
 }
 
 /// Parses the relevant fields from a GitHub release JSON string without external dependencies.
@@ -234,26 +268,28 @@ fn extract_json_string(json: &str, key: &str) -> Option<String> {
     let value_start = 1;
     let bytes = after_colon.as_bytes();
     let mut i = value_start;
-    let mut result = String::new();
+    let mut result: Vec<u8> = Vec::new();
 
     while i < bytes.len() {
         if bytes[i] == b'\\' && i + 1 < bytes.len() {
             match bytes[i + 1] {
-                b'"' => result.push('"'),
-                b'\\' => result.push('\\'),
-                b'n' => result.push('\n'),
-                b'r' => result.push('\r'),
-                b't' => result.push('\t'),
+                b'"' => result.push(b'"'),
+                b'\\' => result.push(b'\\'),
+                b'n' => result.push(b'\n'),
+                b'r' => result.push(b'\r'),
+                b't' => result.push(b'\t'),
                 other => {
-                    result.push('\\');
-                    result.push(other as char);
+                    result.push(b'\\');
+                    result.push(other);
                 }
             }
             i += 2;
         } else if bytes[i] == b'"' {
-            return Some(result);
+            // The raw bytes are UTF-8: multi-byte characters must stay
+            // together instead of being read as one char per byte.
+            return Some(String::from_utf8_lossy(&result).into_owned());
         } else {
-            result.push(bytes[i] as char);
+            result.push(bytes[i]);
             i += 1;
         }
     }
@@ -384,7 +420,13 @@ pub fn apply_update(info: &ReleaseInfo) -> anyhow::Result<()> {
         })?;
 
     let temp_dir = tempfile_dir()?;
-    let download_file = temp_dir.join(&asset.name);
+    // The asset name comes from a remote JSON document, so only its last
+    // component is used as a local file name.
+    let asset_file_name = Path::new(&asset.name)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| anyhow::anyhow!("the asset name is not a plain file name"))?;
+    let download_file = temp_dir.join(asset_file_name);
     let extract_dir = temp_dir.join("extracted");
 
     // Download using curl
@@ -458,20 +500,46 @@ pub fn apply_update(info: &ReleaseInfo) -> anyhow::Result<()> {
         }
 
         if let Err(e) = copy_or_rename_dir(&new_app, &current_target) {
-            // Restore backup on failure
-            let _ = std::fs::rename(&backup_path, &current_target);
+            // A partial copy leaves files behind, and a rename cannot replace
+            // a non-empty directory: it has to be removed before the old
+            // bundle is moved back.
+            let _ = std::fs::remove_dir_all(&current_target);
+            if let Err(restore) = std::fs::rename(&backup_path, &current_target) {
+                anyhow::bail!(
+                    "failed to install new .app bundle: {e}; the old bundle could not be restored ({restore}) and is at {}",
+                    backup_path.display()
+                );
+            }
             anyhow::bail!("failed to install new .app bundle: {e}");
         }
 
-        // Re-apply ad-hoc codesign
-        let _ = Command::new("codesign")
+        // Re-apply ad-hoc codesign. A bundle that does not sign cannot start,
+        // so the old one is put back instead of leaving a broken install.
+        match Command::new("codesign")
             .args(["--force", "--deep", "--sign", "-"])
             .arg(&current_target)
-            .status();
+            .status()
+        {
+            Ok(status) if status.success() => {}
+            other => {
+                let _ = std::fs::remove_dir_all(&current_target);
+                let _ = std::fs::rename(&backup_path, &current_target);
+                anyhow::bail!("codesign failed after the update: {other:?}");
+            }
+        }
 
         // Relaunch using /usr/bin/open
         tracing::info!("relaunching updated app: {}", current_target.display());
-        let _ = Command::new("open").arg("-n").arg(&current_target).spawn();
+        if Command::new("open")
+            .arg("-n")
+            .arg(&current_target)
+            .spawn()
+            .is_err()
+        {
+            let _ = std::fs::remove_dir_all(&current_target);
+            let _ = std::fs::rename(&backup_path, &current_target);
+            anyhow::bail!("the updated app could not be relaunched");
+        }
 
         std::process::exit(0);
     } else {
@@ -498,7 +566,10 @@ pub fn apply_update(info: &ReleaseInfo) -> anyhow::Result<()> {
             .status();
 
         tracing::info!("relaunching updated binary: {}", current_target.display());
-        let _ = Command::new(&current_target).spawn();
+        if Command::new(&current_target).spawn().is_err() {
+            let _ = std::fs::rename(&backup, &current_target);
+            anyhow::bail!("the updated binary could not be launched");
+        }
         std::process::exit(0);
     }
 }
@@ -529,17 +600,38 @@ fn find_executable(dir: &Path) -> Option<PathBuf> {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_file() {
-                return Some(path);
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+
+            // Finder metadata, AppleDouble files and extraction leftovers
+            // are not the binary and must never be copied over it.
+            if name.starts_with('.') || name == "__MACOSX" {
+                continue;
             }
+
             if path.is_dir() {
                 if let Some(found) = find_executable(&path) {
                     return Some(found);
                 }
+                continue;
+            }
+
+            if is_executable_file(&path) {
+                return Some(path);
             }
         }
     }
     None
+}
+
+/// Whether the path is a regular file with an executable bit set.
+fn is_executable_file(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
 }
 
 fn copy_or_rename_dir(from: &Path, to: &Path) -> anyhow::Result<()> {
@@ -569,6 +661,39 @@ mod tests {
         assert!(!is_newer("0.1.0", "0.1.0"));
         assert!(!is_newer("0.1.0", "0.1.1"));
         assert!(!is_newer("v0.1.0", "0.2.0"));
+
+        // Prereleases are ordered, not just "is one".
+        assert!(is_newer("1.0.0-rc2", "1.0.0-rc1"));
+        assert!(!is_newer("1.0.0-rc1", "1.0.0-rc2"));
+        assert!(is_newer("1.0.0-beta", "1.0.0-alpha"));
+
+        // Build metadata does not change the precedence.
+        assert!(!is_newer("1.2.3+build5", "1.2.3"));
+        assert!(is_newer("1.2.4+build1", "1.2.3+build9"));
+    }
+
+    #[test]
+    fn test_extract_json_string_keeps_utf8() {
+        let json = r#"{"body": "Héllo → dunia"}"#;
+        assert_eq!(
+            extract_json_string(json, "body"),
+            Some("Héllo → dunia".to_owned())
+        );
+    }
+
+    #[test]
+    fn test_find_executable_skips_metadata_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile_dir().expect("temp dir");
+        std::fs::write(dir.join(".DS_Store"), b"junk").expect("write");
+        std::fs::write(dir.join("README.md"), b"junk").expect("write");
+
+        let binary = dir.join("cosync-macos");
+        std::fs::write(&binary, b"binary").expect("write");
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+        assert_eq!(find_executable(&dir), Some(binary));
     }
 
     #[test]

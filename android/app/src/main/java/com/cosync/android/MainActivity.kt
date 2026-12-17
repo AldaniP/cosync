@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 /**
@@ -37,6 +38,12 @@ class MainActivity : AppCompatActivity() {
     companion object {
         /** Set when a lock request needs the device administrator policy. */
         const val EXTRA_ENABLE_ADMIN = "enable_admin"
+
+        /** Set by the Quick Settings tile: read and send the clipboard once. */
+        const val EXTRA_SEND_CLIPBOARD_ONCE = "send_clipboard_once"
+
+        /** The device whose file picker was open, kept across a rotation. */
+        private const val STATE_PENDING_FILE_DEVICE = "pending_file_device"
     }
 
     private val activityJob = Job()
@@ -49,8 +56,14 @@ class MainActivity : AppCompatActivity() {
     private var deviceList: LinearLayout? = null
     private var pairingDialog: AlertDialog? = null
 
+    /** What the pairing dialog currently shows, so a new request replaces it. */
+    private var pairingDialogSignature: String? = null
+
     /** The device the file picker is opening a file for. */
     private var pendingFileDevice: String? = null
+
+    /** The device id, read from disk once instead of every second. */
+    private var cachedDeviceId: String? = null
 
     /** What the device list was last drawn from, so it is not rebuilt every second. */
     private var lastDeviceSignature: String? = null
@@ -71,12 +84,16 @@ class MainActivity : AppCompatActivity() {
                 return@registerForActivityResult
             }
 
-            val path = copyToCache(uri)
-            if (path == null) {
-                Toast.makeText(this, "Could not read the file", Toast.LENGTH_SHORT).show()
-            } else {
-                CoSyncService.sendFile(this, deviceId, path)
-                Toast.makeText(this, "Sending file...", Toast.LENGTH_SHORT).show()
+            // Copying a large document takes a while: it runs off the main
+            // thread, and only the message comes back to it.
+            activityScope.launch {
+                val path = withContext(Dispatchers.IO) { copyToCache(uri) }
+                if (path == null) {
+                    Toast.makeText(this@MainActivity, "Could not read the file", Toast.LENGTH_SHORT).show()
+                } else {
+                    CoSyncService.sendFile(this@MainActivity, deviceId, path)
+                    Toast.makeText(this@MainActivity, "Sending file...", Toast.LENGTH_SHORT).show()
+                }
             }
         }
 
@@ -93,8 +110,16 @@ class MainActivity : AppCompatActivity() {
         activityJob.cancel()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_PENDING_FILE_DEVICE, pendingFileDevice)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // The picker result can arrive after the activity was re-created.
+        pendingFileDevice = savedInstanceState?.getString(STATE_PENDING_FILE_DEVICE)
 
         // Ensure background service is running
         CoSyncService.start(this)
@@ -108,6 +133,15 @@ class MainActivity : AppCompatActivity() {
             PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+
+        // Received files are copied into the public Downloads folder on old
+        // versions, which needs the legacy storage permission there.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 2)
         }
 
         setContentView(R.layout.activity_main)
@@ -364,7 +398,30 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         // If returning from "Install unknown apps" settings screen, resume installation immediately
         UpdateManager.resumePendingInstall(this)
+        maybeSendClipboardOnce()
         uiHandler.post(refreshStatus)
+    }
+
+    /**
+     * Sends the clipboard when the Quick Settings tile asked for it.
+     *
+     * The tile cannot read the clipboard on Android 10+ (only a focused app
+     * may), so it opens this activity and the clipboard is read here.
+     */
+    private fun maybeSendClipboardOnce() {
+        if (intent?.getBooleanExtra(EXTRA_SEND_CLIPBOARD_ONCE, false) != true) {
+            return
+        }
+        intent.removeExtra(EXTRA_SEND_CLIPBOARD_ONCE)
+
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val text = clipboard.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+        if (text.isNullOrEmpty()) {
+            Toast.makeText(this, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+        } else {
+            CoSyncService.sendClipboard(this, text)
+            Toast.makeText(this, "Clipboard sent!", Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onPause() {
@@ -383,8 +440,12 @@ class MainActivity : AppCompatActivity() {
         mediaView?.text = state.media ?: "Nothing playing"
 
         // The node starts in the background, so the identifier is often not
-        // ready when the screen opens. It is picked up as soon as it is.
-        val deviceId = CoSyncNative.nativeGetDeviceId()
+        // ready when the screen opens. It is read from disk once and then
+        // cached: this method runs every second.
+        if (cachedDeviceId.isNullOrEmpty()) {
+            cachedDeviceId = CoSyncNative.nativeGetDeviceId()
+        }
+        val deviceId = cachedDeviceId ?: ""
         if (deviceId.isNotEmpty() && deviceIdView?.text != deviceId) {
             deviceIdView?.text = deviceId
         }
@@ -410,14 +471,20 @@ class MainActivity : AppCompatActivity() {
 
         // The request may have been answered from the notification.
         if (device == null || code == null) {
-            if (pairingDialog?.isShowing == true) {
-                pairingDialog?.dismiss()
-            }
+            pairingDialog?.dismiss()
             return
+        }
+
+        // A different request arrived while the dialog shows the old one:
+        // close it, so its buttons can never answer the wrong device.
+        val signature = "$device|$code|${state.codePairing}"
+        if (pairingDialog != null && pairingDialogSignature != signature) {
+            pairingDialog?.dismiss()
         }
 
         if (pairingDialog == null) {
             val codePairing = state.codePairing
+            pairingDialogSignature = signature
 
             pairingDialog = AlertDialog.Builder(this)
                 .setTitle("Pairing request")
@@ -447,7 +514,10 @@ class MainActivity : AppCompatActivity() {
                     }
                     CoSyncStatus.pairingResolved()
                 }
-                .setOnDismissListener { pairingDialog = null }
+                .setOnDismissListener {
+                    pairingDialog = null
+                    pairingDialogSignature = null
+                }
                 .show()
         }
     }
@@ -540,8 +610,15 @@ class MainActivity : AppCompatActivity() {
      */
     private fun copyToCache(uri: Uri): String? {
         return try {
-            val name = displayName(uri)
-            val destination = File(cacheDir, name)
+            // The name comes from the document provider, so it may contain
+            // path separators or `..`: only its last component is kept.
+            val name = File(displayName(uri)).name
+            val safeName = if (name.isEmpty() || name == "." || name == "..") {
+                "shared_file"
+            } else {
+                name
+            }
+            val destination = File(cacheDir, safeName)
 
             contentResolver.openInputStream(uri)?.use { input ->
                 destination.outputStream().use { output -> input.copyTo(output) }

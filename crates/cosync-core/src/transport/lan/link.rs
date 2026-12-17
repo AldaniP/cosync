@@ -7,6 +7,7 @@
 //! while another receives.
 
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
@@ -18,6 +19,12 @@ use crate::protocol::{Body, Packet, PacketType};
 use crate::transport::error::{Result, TransportError};
 use crate::transport::frame_io::{read_frame, read_sealed, write_frame, write_sealed};
 use crate::transport::Capabilities;
+
+/// How long a handshake may take before the connection is dropped.
+///
+/// Without it a peer that connects and then stays silent holds a task, a
+/// socket and a buffer forever (a slowloris).
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What we learned about the peer during the handshake.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,7 +87,9 @@ impl Link {
         trust: &TrustStore,
         capabilities: &Capabilities,
     ) -> Result<(Self, Option<String>)> {
-        let stream = TcpStream::connect(addr).await?;
+        let stream = tokio::time::timeout(HANDSHAKE_TIMEOUT, TcpStream::connect(addr))
+            .await
+            .map_err(|_| TransportError::Unexpected("the connection timed out".to_owned()))??;
         stream.set_nodelay(true)?;
 
         let outcome = handshake(stream, identity, name, device_type, trust, capabilities).await?;
@@ -210,7 +219,10 @@ async fn handshake(
     let hello_frame = crate::protocol::Frame::new(PacketType::Hello, hello_body)?;
     write_frame(&mut writer, &hello_frame).await?;
 
-    let peer_hello_frame = read_frame(&mut reader, &mut buffer).await?;
+    let peer_hello_frame =
+        tokio::time::timeout(HANDSHAKE_TIMEOUT, read_frame(&mut reader, &mut buffer))
+            .await
+            .map_err(|_| TransportError::Unexpected("the handshake timed out".to_owned()))??;
     if peer_hello_frame.ptype() != PacketType::Hello {
         return Err(TransportError::Unexpected(format!(
             "expected HELLO, got {}",
@@ -228,7 +240,10 @@ async fn handshake(
     let identity_frame = crate::protocol::Frame::new(PacketType::Identity, identity_body)?;
     write_frame(&mut writer, &identity_frame).await?;
 
-    let peer_identity_frame = read_frame(&mut reader, &mut buffer).await?;
+    let peer_identity_frame =
+        tokio::time::timeout(HANDSHAKE_TIMEOUT, read_frame(&mut reader, &mut buffer))
+            .await
+            .map_err(|_| TransportError::Unexpected("the handshake timed out".to_owned()))??;
     if peer_identity_frame.ptype() != PacketType::Identity {
         return Err(TransportError::Unexpected(format!(
             "expected IDENTITY, got {}",

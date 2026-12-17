@@ -37,7 +37,7 @@ async fn main() -> anyhow::Result<()> {
 
     let mut transport = cosync_core::transport::WanTransport::connect(
         &cosync_core::transport::wan::broker::DEFAULT_BROKERS,
-        &format!("watch-{}", &device_id[..8.min(device_id.len())]),
+        &format!("watch-{}", device_id.chars().take(8).collect::<String>()),
     )?;
     transport.publisher().subscribe(&topic)?;
 

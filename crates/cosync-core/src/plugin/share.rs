@@ -18,7 +18,7 @@
 //! Small text snippets and URLs are carried directly in the request packet
 //! without entering the streaming stage.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -49,6 +49,18 @@ pub const DEFAULT_CHUNK_SIZE: usize = 32 * 1024;
 
 /// Sliding-window size: number of chunks in flight before requiring an ACK.
 pub const WINDOW_SIZE: usize = 8;
+
+/// How many early chunks a receiver keeps while waiting for a gap to fill.
+///
+/// The sender never has more than a window in flight, so a larger buffer
+/// would only be filled by a peer that is not following the protocol.
+pub const MAX_PENDING_CHUNKS: usize = WINDOW_SIZE * 4;
+
+/// The longest transfer id accepted from a peer.
+///
+/// The id becomes part of a file name, so it is limited to a safe alphabet
+/// and a sane length (see [`sanitize_transfer_id`]).
+pub const MAX_ID_LEN: usize = 64;
 
 /// Events emitted by the share plugin.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +95,8 @@ struct IncomingTransfer {
     expected_sha256: [u8; 32],
     received_bytes: u64,
     next_seq: u64,
+    /// Chunks that arrived before the gap in front of them was filled.
+    pending: BTreeMap<u64, Vec<u8>>,
     file: File,
     hasher: Sha256,
     temp_path: PathBuf,
@@ -374,6 +388,10 @@ impl SharePlugin {
 
     async fn wait_ack(&self, id: &str, target_seq: u64, notify: &Notify) {
         loop {
+            // The future is created before the state is read: a notification
+            // that arrives in between is then not lost (notify_waiters does
+            // not store a permit for a waiter that does not exist yet).
+            let notified = notify.notified();
             {
                 if let Ok(state) = self.inner.state.lock() {
                     if let Some(&last) = state.last_acks.get(id) {
@@ -383,12 +401,13 @@ impl SharePlugin {
                     }
                 }
             }
-            notify.notified().await;
+            notified.await;
         }
     }
 
     async fn wait_done(&self, id: &str, notify: &Notify) -> Option<bool> {
         loop {
+            let notified = notify.notified();
             {
                 if let Ok(state) = self.inner.state.lock() {
                     if let Some(&res) = state.done_results.get(id) {
@@ -396,7 +415,7 @@ impl SharePlugin {
                     }
                 }
             }
-            notify.notified().await;
+            notified.await;
         }
     }
 }
@@ -476,7 +495,11 @@ impl SharePlugin {
         }
 
         let clean_name = sanitize_filename(name);
-        let temp_name = format!(".cosync-share-{id}.tmp");
+        let Some(safe_id) = sanitize_transfer_id(id) else {
+            tracing::debug!("share request with an unsafe transfer id ignored");
+            return Ok(());
+        };
+        let temp_name = format!(".cosync-share-{safe_id}.tmp");
         let temp_path = self.inner.download_dir.join(temp_name);
 
         let file = File::create(&temp_path).map_err(TransportError::Io)?;
@@ -488,6 +511,7 @@ impl SharePlugin {
             expected_sha256,
             received_bytes: 0,
             next_seq: 0,
+            pending: BTreeMap::new(),
             file,
             hasher: Sha256::new(),
             temp_path,
@@ -538,13 +562,24 @@ impl SharePlugin {
                 transfer.size
             );
 
-            // Write chunk if it matches or advances the sequence.
+            // Write the chunk if it is the next one, and flush whatever was
+            // buffered behind it. Chunks can arrive out of order: the relay
+            // publishes every message to two brokers and the session layer
+            // reorders them, so an early chunk is kept until the gap in front
+            // of it is filled. A chunk below the sequence was already written
+            // (a duplicate) and is dropped.
+            let mut progressed = false;
             if seq == transfer.next_seq {
-                transfer.file.write_all(data).map_err(TransportError::Io)?;
-                transfer.hasher.update(data);
-                transfer.received_bytes += data.len() as u64;
-                transfer.next_seq += 1;
+                write_chunk(transfer, data)?;
+                while let Some(buffered) = transfer.pending.remove(&transfer.next_seq) {
+                    write_chunk(transfer, &buffered)?;
+                }
+                progressed = true;
+            } else if seq > transfer.next_seq && transfer.pending.len() < MAX_PENDING_CHUNKS {
+                transfer.pending.insert(seq, data.to_vec());
+            }
 
+            if progressed {
                 let _ = self.inner.events.send(ShareEvent::Progress {
                     id: id.to_owned(),
                     current: transfer.received_bytes,
@@ -552,8 +587,8 @@ impl SharePlugin {
                 });
             }
 
-            let ack_needed =
-                (seq + 1) % (WINDOW_SIZE as u64) == 0 || transfer.received_bytes >= transfer.size;
+            let ack_needed = transfer.next_seq % (WINDOW_SIZE as u64) == 0
+                || transfer.received_bytes >= transfer.size;
             (ack_needed, transfer.next_seq.saturating_sub(1))
         };
 
@@ -578,8 +613,10 @@ impl SharePlugin {
         let ack_seq = body.get_u64("ack_seq").unwrap_or(0);
 
         if let Ok(mut state) = self.inner.state.lock() {
-            state.last_acks.insert(id.to_owned(), ack_seq);
-            if let Some(notifier) = state.ack_notifiers.get(id) {
+            // Only acks for a transfer we are actually sending are kept: an
+            // ack with a random id would otherwise grow the map forever.
+            if let Some(notifier) = state.ack_notifiers.get(id).cloned() {
+                state.last_acks.insert(id.to_owned(), ack_seq);
                 notifier.notify_waiters();
             }
         }
@@ -658,6 +695,37 @@ impl SharePlugin {
 
         Ok(())
     }
+}
+
+/// Appends one in-order chunk to the receiving file.
+fn write_chunk(transfer: &mut IncomingTransfer, data: &[u8]) -> Result<()> {
+    transfer.file.write_all(data).map_err(TransportError::Io)?;
+    transfer.hasher.update(data);
+    transfer.received_bytes += data.len() as u64;
+    transfer.next_seq += 1;
+    Ok(())
+}
+
+/// Cleans a transfer id before it is used in a file name.
+///
+/// The id comes from the peer and ends up in the temporary file name, so it
+/// must never be able to escape the download folder. Only ASCII letters,
+/// digits, `-` and `_` are accepted; anything else (path separators, `..`,
+/// control characters) rejects the transfer.
+#[must_use]
+pub fn sanitize_transfer_id(id: &str) -> Option<String> {
+    if id.is_empty() || id.len() > MAX_ID_LEN {
+        return None;
+    }
+
+    if !id
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    {
+        return None;
+    }
+
+    Some(id.to_owned())
 }
 
 /// Cleans a file name to prevent directory traversal or control characters.
@@ -757,6 +825,77 @@ mod tests {
         );
         assert_eq!(sanitize_filename("valid_report.pdf"), "valid_report.pdf");
         assert!(!sanitize_filename("...").contains(".."));
+    }
+
+    #[test]
+    fn an_unsafe_transfer_id_is_rejected() {
+        assert!(sanitize_transfer_id("abc123").is_some());
+        assert!(sanitize_transfer_id("a-b_c").is_some());
+
+        // The id ends up in a file name, so a path must never pass.
+        assert!(sanitize_transfer_id("../../etc/passwd").is_none());
+        assert!(sanitize_transfer_id("a/b").is_none());
+        assert!(sanitize_transfer_id("a\\b").is_none());
+        assert!(sanitize_transfer_id("").is_none());
+        assert!(sanitize_transfer_id(&"a".repeat(MAX_ID_LEN + 1)).is_none());
+    }
+
+    #[tokio::test]
+    async fn out_of_order_chunks_are_reassembled() {
+        let temp_dir = std::env::temp_dir().join(format!("cosync-test-ooo-{}", now_millis()));
+        let recv_dir = temp_dir.join("receiver");
+        let _ = fs::create_dir_all(&recv_dir);
+
+        let receiver_plugin = SharePlugin::new(&recv_dir);
+        let (sender, _) = PluginSender::recorder();
+        let context = PluginContext {
+            device_id: "sender-peer".to_owned(),
+            sender: sender.clone(),
+            recipients: vec!["target-peer".to_owned()],
+        };
+
+        let first: &[u8] = b"AAAA";
+        let second: &[u8] = b"BBBB";
+        let mut hasher = Sha256::new();
+        hasher.update(first);
+        hasher.update(second);
+        let digest: [u8; 32] = hasher.finalize().into();
+
+        let mut req = Packet::data(SHARE_REQUEST);
+        req.body_mut()
+            .insert_str("id", "transfer-ooo")
+            .insert_str("kind", "file")
+            .insert_str("name", "ooo.bin")
+            .insert_u64("size", 8)
+            .insert_bytes("sha256", &digest);
+        receiver_plugin.on_packet(&context, &req).expect("request");
+
+        // The second chunk arrives before the first one.
+        for (seq, data) in [(1u64, second), (0, first)] {
+            let mut stream = Packet::with_body(PacketType::Stream, Body::new());
+            stream
+                .body_mut()
+                .insert_str("t", SHARE_STREAM)
+                .insert_str("id", "transfer-ooo")
+                .insert_u64("seq", seq)
+                .insert_bytes("data", data);
+            receiver_plugin
+                .on_packet(&context, &stream)
+                .expect("stream");
+        }
+
+        let mut done = Packet::data(SHARE_DONE);
+        done.body_mut()
+            .insert_str("id", "transfer-ooo")
+            .insert_bool("ok", true);
+        receiver_plugin.on_packet(&context, &done).expect("done");
+
+        assert_eq!(
+            fs::read(recv_dir.join("ooo.bin")).expect("the file was written"),
+            b"AAAABBBB"
+        );
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 
     #[test]

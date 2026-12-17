@@ -65,6 +65,15 @@ class CoSyncNotificationListener : NotificationListenerService() {
         Log.i(TAG, "Notification listener disconnected")
     }
 
+    override fun onDestroy() {
+        // The companion holds a reference to the instance: without this the
+        // service (and the process) could never be collected.
+        if (instance === this) {
+            instance = null
+        }
+        super.onDestroy()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
 
@@ -98,6 +107,10 @@ class CoSyncNotificationListener : NotificationListenerService() {
         val canReply = replyAction != null
         if (replyAction != null) {
             replyActions[key] = replyAction
+        } else {
+            // The notification was updated without a reply action: the old
+            // one would send a reply through a stale PendingIntent.
+            replyActions.remove(key)
         }
 
         // Forward to Rust core via JNI

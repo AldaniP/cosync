@@ -40,6 +40,9 @@ object UpdateManager {
     private const val KEY_GITHUB_TOKEN = "github_token"
     private const val KEY_CUSTOM_UPDATE_URL = "custom_update_url"
 
+    /** The APK waiting for the "install unknown apps" permission. */
+    private const val KEY_PENDING_APK = "pending_apk"
+
     var pendingApkToInstall: File? = null
 
     fun getSavedToken(context: Context): String? {
@@ -161,7 +164,10 @@ object UpdateManager {
             var redirects = 0
             val maxRedirects = 5
 
-            while (redirects < maxRedirects) {
+            // The loop only exits on a final 2xx response: after the last
+            // allowed redirect the connection must not be treated as if it
+            // held the file.
+            while (true) {
                 val urlObj = URL(currentUrl)
                 connection = urlObj.openConnection() as HttpURLConnection
                 connection.instanceFollowRedirects = false
@@ -181,6 +187,12 @@ object UpdateManager {
                     status == HttpURLConnection.HTTP_SEE_OTHER ||
                     status == 307 || status == 308
                 ) {
+                    if (redirects >= maxRedirects) {
+                        connection.disconnect()
+                        return@withContext Result.failure(
+                            Exception("Too many redirects while downloading the update")
+                        )
+                    }
                     val newUrl = connection.getHeaderField("Location")
                         ?: return@withContext Result.failure(Exception("Redirect with missing Location header"))
                     connection.disconnect()
@@ -270,6 +282,8 @@ object UpdateManager {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             if (!activity.packageManager.canRequestPackageInstalls()) {
                 pendingApkToInstall = apkFile
+                // Kept across a process death: the settings screen often kills us.
+                savePendingApk(activity, apkFile)
                 val intent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:${activity.packageName}")
@@ -280,6 +294,7 @@ object UpdateManager {
         }
 
         pendingApkToInstall = null
+        savePendingApk(activity, null)
         val authority = "${activity.packageName}.fileprovider"
         val apkUri = FileProvider.getUriForFile(activity, authority, apkFile)
 
@@ -296,7 +311,7 @@ object UpdateManager {
      * Resumes pending install after user returns from system settings.
      */
     fun resumePendingInstall(activity: Activity) {
-        val pending = pendingApkToInstall ?: return
+        val pending = pendingApkToInstall ?: loadPendingApk(activity) ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             if (activity.packageManager.canRequestPackageInstalls()) {
                 installApk(activity, pending)
@@ -304,6 +319,30 @@ object UpdateManager {
         } else {
             installApk(activity, pending)
         }
+    }
+
+    /** Remembers the APK path on disk, so it survives the settings screen. */
+    private fun savePendingApk(context: Context, file: File?) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().apply {
+            if (file == null) {
+                remove(KEY_PENDING_APK)
+            } else {
+                putString(KEY_PENDING_APK, file.absolutePath)
+            }
+        }.apply()
+    }
+
+    /** The remembered APK, if it still exists. */
+    private fun loadPendingApk(context: Context): File? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val path = prefs.getString(KEY_PENDING_APK, null) ?: return null
+        val file = File(path)
+        if (!file.exists()) {
+            prefs.edit().remove(KEY_PENDING_APK).apply()
+            return null
+        }
+        return file
     }
 
     fun getCurrentVersion(context: Context): String {
@@ -339,10 +378,11 @@ object UpdateManager {
      * newer than the final release and users would be offered a downgrade.
      */
     fun isVersionNewer(remote: String, current: String): Boolean {
-        fun parse(v: String): Pair<List<Int>, String?> {
-            val clean = v.trim().removePrefix("v")
+        fun parse(v: String): Pair<List<Int>, List<String>?> {
+            // Build metadata ("+build5") does not take part in precedence.
+            val clean = v.trim().removePrefix("v").substringBefore('+')
             val (nums, pre) = clean.splitOnce('-')
-            return nums.split('.').mapNotNull { it.toIntOrNull() } to pre
+            return nums.split('.').mapNotNull { it.toIntOrNull() } to pre?.split('.')
         }
 
         val (rParts, rPre) = parse(remote)
@@ -357,10 +397,27 @@ object UpdateManager {
         }
 
         return when {
-            rPre == null && cPre != null -> true   // release beats prerelease
-            rPre != null && cPre == null -> false  // prerelease loses to release
-            else -> false
+            rPre == null && cPre == null -> false
+            rPre == null -> true   // release beats prerelease
+            cPre == null -> false  // prerelease loses to release
+            else -> comparePrerelease(rPre, cPre) > 0
         }
+    }
+
+    /** SemVer ordering of two prerelease identifier lists. */
+    private fun comparePrerelease(a: List<String>, b: List<String>): Int {
+        for (i in 0 until minOf(a.size, b.size)) {
+            val leftNum = a[i].toIntOrNull()
+            val rightNum = b[i].toIntOrNull()
+            val cmp = when {
+                leftNum != null && rightNum != null -> leftNum.compareTo(rightNum)
+                leftNum != null -> -1 // numeric identifiers sort below alphanumeric
+                rightNum != null -> 1
+                else -> a[i].compareTo(b[i])
+            }
+            if (cmp != 0) return cmp
+        }
+        return a.size.compareTo(b.size)
     }
 
     private fun String.splitOnce(separator: Char): Pair<String, String?> {
@@ -376,7 +433,10 @@ object UpdateManager {
         conn.readTimeout = 15000
         conn.setRequestProperty("Accept", "application/vnd.github.v3+json")
         conn.setRequestProperty("User-Agent", "CoSync-Android")
-        if (!token.isNullOrBlank()) {
+        // Only GitHub gets the token: the asset links redirect to storage
+        // hosts (S3, Azure) that reject an Authorization header, and it must
+        // not leak there anyway.
+        if (!token.isNullOrBlank() && url.host.contains("github.com", ignoreCase = true)) {
             conn.setRequestProperty("Authorization", "Bearer $token")
         }
 

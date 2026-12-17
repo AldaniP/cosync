@@ -730,7 +730,11 @@ async fn run_pairing_task(
         let peer = crate::pairing::run_pairing(&identity, request, |peer, sas| async move {
             push_pairing_event(
                 state,
-                format!("PAIRING_READY|{sas}|{}|{}", peer.name, peer.device_id),
+                format!(
+                    "PAIRING_READY|{sas}|{}|{}",
+                    hex_encode(&peer.name),
+                    peer.device_id
+                ),
             );
             confirm_rx.await.unwrap_or(false)
         })
@@ -808,9 +812,13 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePollEvent<'cal
                 if let Ok(event) = rx.try_recv() {
                     let msg = match event {
                         NodeEvent::PeerConnected(peer) => {
+                            // The name is user supplied and may contain the
+                            // '|' delimiter, so it is hex encoded.
                             format!(
                                 "CONNECTED|{}|{}|{}",
-                                peer.device_id, peer.name, peer.device_type
+                                peer.device_id,
+                                hex_encode(&peer.name),
+                                peer.device_type
                             )
                         }
                         NodeEvent::PeerDisconnected { device_id } => {
@@ -917,10 +925,12 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePollEvent<'cal
                             device_id,
                             now_playing,
                         } => {
+                            // Title and artist are free text and may contain
+                            // the '|' delimiter, so they are hex encoded.
                             format!(
                                 "MEDIA_INFO|{device_id}|{}|{}|{}|{}",
-                                now_playing.title,
-                                now_playing.artist,
+                                hex_encode(&now_playing.title),
+                                hex_encode(&now_playing.artist),
                                 now_playing.playing,
                                 now_playing.position_ms
                             )
@@ -949,7 +959,13 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePollEvent<'cal
                                 .map(|p| p.display().to_string())
                                 .or(content)
                                 .unwrap_or_default();
-                            format!("SHARE_RECEIVED|{kind}|{name}|{payload}|{size}")
+                            // Both fields are free text: a file name can hold
+                            // the delimiter, and so can shared text.
+                            format!(
+                                "SHARE_RECEIVED|{kind}|{}|{}|{size}",
+                                hex_encode(&name),
+                                hex_encode(&payload)
+                            )
                         }
                         ShareEvent::Completed { id } => {
                             format!("SHARE_COMPLETED|{id}")

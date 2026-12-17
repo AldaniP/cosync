@@ -104,6 +104,21 @@ pub async fn run(options: Options) -> Result<()> {
         }
     }
 
+    // Only the socket is removed on exit. The lock file stays: unlinking it
+    // while the flock is still held lets a daemon that starts in between
+    // create a new inode and run next to this one. The flock is released when
+    // the file is closed.
+    struct DaemonCleanup(PathBuf, #[allow(dead_code)] std::fs::File);
+    impl Drop for DaemonCleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    // Declared before the listener, so it is dropped after it (locals drop in
+    // reverse order) and the socket file is gone only once nothing listens on
+    // it any more.
+    let _cleanup = DaemonCleanup(sock_path.clone(), lock_file);
+
     let _ = std::fs::remove_file(&sock_path);
     let listener = tokio::net::UnixListener::bind(&sock_path)?;
     #[cfg(unix)]
@@ -111,15 +126,6 @@ pub async fn run(options: Options) -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600))?;
     }
-
-    struct DaemonCleanup(PathBuf, PathBuf, #[allow(dead_code)] std::fs::File);
-    impl Drop for DaemonCleanup {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-            let _ = std::fs::remove_file(&self.1);
-        }
-    }
-    let _cleanup = DaemonCleanup(sock_path.clone(), lock_path.clone(), lock_file);
 
     println!("cosync node {}", identity.device_id());
     println!("  name      {}", options.name);
@@ -135,6 +141,34 @@ pub async fn run(options: Options) -> Result<()> {
     let (pairing_tx, mut pairing_rx) = tokio::sync::mpsc::channel::<(String, bool)>(4);
     let mut share_rx_active = true;
 
+    // One reader owns stdin for the whole process. A reader per prompt would
+    // race for the typed line (the user could confirm the wrong device) and
+    // each BufReader could swallow the lines buffered behind the one it read.
+    let mut lines_rx = spawn_stdin_reader();
+
+    // Prompts are answered one at a time, in the order they were queued.
+    let (prompt_tx, mut prompt_rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
+    {
+        let pairing_tx = pairing_tx.clone();
+        tokio::spawn(async move {
+            while let Some((device_id, code)) = prompt_rx.recv().await {
+                println!("a device wants to pair: {device_id}");
+                println!("the code on both screens must match: {code}");
+                print!("type `yes` to accept: ");
+                use std::io::Write;
+                std::io::stdout().flush().ok();
+
+                let Some(line) = lines_rx.recv().await else {
+                    break;
+                };
+                let accept = line.eq_ignore_ascii_case("yes");
+                if pairing_tx.send((device_id, accept)).await.is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
     loop {
         tokio::select! {
             res = listener.accept() => {
@@ -146,7 +180,18 @@ pub async fn run(options: Options) -> Result<()> {
                             use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
                             let (read_half, mut write_half) = stream.split();
                             let mut lines = BufReader::new(read_half).lines();
-                            if let Ok(Some(line)) = lines.next_line().await {
+                            // A client that connects and never sends a line
+                            // must not hold this task forever.
+                            let line = match tokio::time::timeout(
+                                std::time::Duration::from_secs(10),
+                                lines.next_line(),
+                            )
+                            .await
+                            {
+                                Ok(Ok(Some(line))) => line,
+                                _ => return,
+                            };
+                            {
                                 let line = line
                                     .strip_suffix("\r\n")
                                     .or_else(|| line.strip_suffix('\n'))
@@ -225,19 +270,7 @@ pub async fn run(options: Options) -> Result<()> {
                             println!("pairing with {device_id}, code {code} (auto accepted)");
                             let _ = node.confirm_pairing(&device_id);
                         } else {
-                            let tx = pairing_tx.clone();
-                            tokio::spawn(async move {
-                                println!("a device wants to pair: {device_id}");
-                                println!("the code on both screens must match: {code}");
-                                print!("type `yes` to accept: ");
-                                use std::io::Write;
-                                std::io::stdout().flush().ok();
-
-                                if let Ok(line) = read_line().await {
-                                    let accept = line.trim().eq_ignore_ascii_case("yes");
-                                    let _ = tx.send((device_id, accept)).await;
-                                }
-                            });
+                            let _ = prompt_tx.send((device_id, code));
                         }
                     }
                     NodeEvent::Paired { device_id } => {
@@ -277,16 +310,30 @@ pub async fn run(options: Options) -> Result<()> {
     Ok(())
 }
 
-/// Reads a line from the terminal.
-async fn read_line() -> Result<String> {
-    let line = tokio::task::spawn_blocking(|| {
-        use std::io::BufRead;
-        let mut reader = std::io::BufReader::new(std::io::stdin());
-        let mut line = String::new();
-        reader.read_line(&mut line).ok();
-        line
-    })
-    .await?;
+/// Reads stdin lines on a dedicated thread and forwards them.
+///
+/// A single `BufReader` lives for the whole process, so no line that was
+/// buffered behind another one is lost.
+fn spawn_stdin_reader() -> tokio::sync::mpsc::UnboundedReceiver<String> {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
 
-    Ok(line.trim().to_owned())
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        let stdin = std::io::stdin();
+        let mut reader = std::io::BufReader::new(stdin);
+
+        loop {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    if tx.send(line.trim().to_owned()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    rx
 }

@@ -75,6 +75,19 @@ const TRUST_RELOAD_INTERVAL: Duration = Duration::from_secs(5);
 /// net for the case where an announcement was lost.
 const CONNECT_FALLBACK: Duration = Duration::from_secs(4);
 
+/// How long a pairing prompt may wait for the user before it is dropped.
+///
+/// An unanswered prompt would otherwise hold the link and block every
+/// later connection attempt from that device.
+const PENDING_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How many incoming connections may be in their handshake at once.
+///
+/// A connection that has not completed the handshake costs a task, a socket
+/// and a buffer, so the number is bounded. Beyond it new connections are
+/// dropped instead of piling up.
+const MAX_PENDING_HANDSHAKES: usize = 32;
+
 /// How the node is set up.
 #[derive(Debug, Clone)]
 pub struct NodeConfig {
@@ -409,6 +422,8 @@ impl Node {
 struct PendingLink {
     writer: LinkWriter,
     peer: PeerDevice,
+    /// When the prompt was created, used to expire it.
+    since: Instant,
 }
 
 /// How a peer is reached right now.
@@ -657,10 +672,19 @@ async fn run(
         let trust = trust.clone();
         let config = config.clone();
         let capabilities = Arc::clone(&capabilities);
+        let handshake_slots = Arc::new(tokio::sync::Semaphore::new(MAX_PENDING_HANDSHAKES));
 
         tokio::spawn(async move {
             loop {
                 let Ok((stream, _peer_addr)) = listener.accept().await else {
+                    continue;
+                };
+
+                // The permit lives until the handshake is over: a flood of
+                // half-open connections cannot grow the task count.
+                let Ok(permit) = Arc::clone(&handshake_slots).try_acquire_owned() else {
+                    tracing::debug!("too many pending handshakes, dropping a connection");
+                    drop(stream);
                     continue;
                 };
 
@@ -671,6 +695,8 @@ async fn run(
                 let capabilities = Arc::clone(&capabilities);
 
                 tokio::spawn(async move {
+                    let _permit = permit;
+
                     match Link::accept(
                         stream,
                         &identity,
@@ -902,7 +928,11 @@ async fn run(
                         let (writer, reader) = link.split();
                         let peer = peer_of(&reader);
 
-                        if links.contains_key(&peer.device_id) {
+                        // A relay session is not a reason to refuse the
+                        // direct connection: the local link is faster and the
+                        // ladder prefers it. Only a second local link is a
+                        // duplicate.
+                        if links.get(&peer.device_id).is_some_and(|link| link.lan.is_some()) {
                             let _ = events_tx.send(NodeEvent::Notice(format!(
                                 "ignoring a duplicate connection to {}", peer.device_id
                             )));
@@ -937,8 +967,13 @@ async fn run(
                         );
                     }
                     Internal::Discovered(addr, announcement) => {
+                        // An established relay session does not make the
+                        // direct link redundant: it is the cheap one, so it is
+                        // still worth opening.
                         if announcement.tcp_port == 0
-                            || links.contains_key(&announcement.device_id)
+                            || links
+                                .get(&announcement.device_id)
+                                .is_some_and(|link| link.lan.is_some())
                             || pending.contains_key(&announcement.device_id)
                         {
                             continue;
@@ -1296,6 +1331,20 @@ async fn run(
                     );
                 }
 
+                // A pairing prompt that nobody answered must not hold the
+                // link (and block the device) forever.
+                let expired: Vec<String> = pending
+                    .iter()
+                    .filter(|(_, entry)| entry.since.elapsed() > PENDING_TIMEOUT)
+                    .map(|(device_id, _)| device_id.clone())
+                    .collect();
+                for device_id in expired {
+                    pending.remove(&device_id);
+                    let _ = events_tx.send(NodeEvent::Notice(format!(
+                        "the pairing with {device_id} expired"
+                    )));
+                }
+
                 // Drop the peers that stopped answering.
                 let dropped = expire_silent_links(&mut links, &mut wan_sessions, Instant::now());
                 for device_id in dropped {
@@ -1485,6 +1534,7 @@ fn settle(
                 PendingLink {
                     writer,
                     peer: peer.clone(),
+                    since: Instant::now(),
                 },
             );
             let _ = events_tx.send(NodeEvent::PairingNeeded {

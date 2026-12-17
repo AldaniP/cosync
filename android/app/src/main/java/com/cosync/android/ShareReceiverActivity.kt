@@ -16,40 +16,30 @@ import java.io.FileOutputStream
  *
  * Allows users to share text, URLs, or files directly from any Android app
  * to their Mac through CoSync.
+ *
+ * The work is handed to [CoSyncService], which waits for the native node to
+ * be ready: calling the JNI functions directly would silently do nothing on
+ * a cold start, when the service has not finished initialising yet.
  */
 class ShareReceiverActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Make sure background service is up
-        CoSyncService.start(this)
-
         when (intent?.action) {
-            Intent.ACTION_SEND -> {
-                handleSendIntent(intent)
-            }
+            Intent.ACTION_SEND -> handleSendIntent(intent)
             else -> finish()
         }
     }
 
     private fun handleSendIntent(intent: Intent) {
-        val type = intent.type ?: ""
-
-        if (intent.hasExtra(Intent.EXTRA_TEXT)) {
-            val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: ""
+        // EXTRA_TEXT is often a Spanned, not a String.
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+        if (!text.isNullOrEmpty()) {
             val isUrl = text.startsWith("http://") || text.startsWith("https://")
-            CoroutineScope(Dispatchers.IO).launch {
-                val ok = CoSyncNative.nativeSendText("", text, isUrl)
-                runOnUiThread {
-                    if (ok) {
-                        Toast.makeText(this@ShareReceiverActivity, "Shared via CoSync", Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(this@ShareReceiverActivity, "No paired devices available", Toast.LENGTH_SHORT).show()
-                    }
-                    finish()
-                }
-            }
+            CoSyncService.sendText(this, text, isUrl)
+            Toast.makeText(this, "Shared via CoSync", Toast.LENGTH_SHORT).show()
+            finish()
             return
         }
 
@@ -73,32 +63,45 @@ class ShareReceiverActivity : AppCompatActivity() {
     private fun shareFileUri(uri: Uri) {
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                // Copy stream to cache file for native reading
-                val inputStream = contentResolver.openInputStream(uri)
-                val fileName = uri.lastPathSegment ?: "shared_file"
-                val tempFile = File(cacheDir, fileName)
-
-                inputStream?.use { input ->
+                // Copy the stream to a cache file the native side can read.
+                val tempFile = File(cacheDir, safeCacheName(uri))
+                contentResolver.openInputStream(uri)?.use { input ->
                     FileOutputStream(tempFile).use { output ->
                         input.copyTo(output)
                     }
-                }
+                } ?: throw IllegalStateException("the shared file could not be opened")
 
-                val transferId = CoSyncNative.nativeSendFile("", tempFile.absolutePath)
+                CoSyncService.sendFile(this@ShareReceiverActivity, "", tempFile.absolutePath)
                 runOnUiThread {
-                    if (transferId.isNotEmpty()) {
-                        Toast.makeText(this@ShareReceiverActivity, "Sending file to CoSync...", Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(this@ShareReceiverActivity, "Transfer failed or no devices", Toast.LENGTH_SHORT).show()
-                    }
+                    Toast.makeText(
+                        this@ShareReceiverActivity,
+                        "Sending file via CoSync...",
+                        Toast.LENGTH_SHORT
+                    ).show()
                     finish()
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    Toast.makeText(this@ShareReceiverActivity, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        this@ShareReceiverActivity,
+                        "Error: ${e.message}",
+                        Toast.LENGTH_SHORT
+                    ).show()
                     finish()
                 }
             }
         }
+    }
+
+    /**
+     * A file name that is safe to use inside the cache directory.
+     *
+     * The URI comes from another app, so it may contain path separators or
+     * `..`: only the last component is kept and the dot entries are replaced.
+     * Without this, a crafted URI could write over the app's private files.
+     */
+    private fun safeCacheName(uri: Uri): String {
+        val name = File(uri.lastPathSegment ?: "").name
+        return if (name.isEmpty() || name == "." || name == "..") "shared_file" else name
     }
 }

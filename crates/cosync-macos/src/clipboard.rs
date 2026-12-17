@@ -58,9 +58,17 @@ impl ClipboardAccess for MacClipboard {
         self.pasteboard.clearContents();
 
         let string = NSString::from_str(text);
-        unsafe {
+        let written = unsafe {
             self.pasteboard
-                .setString_forType(&string, NSPasteboardTypeString);
+                .setString_forType(&string, NSPasteboardTypeString)
+        };
+
+        // The pasteboard can refuse the write; reporting `Ok` would make the
+        // caller believe the text is there while the clipboard is empty.
+        if !written {
+            return Err(cosync_core::transport::error::TransportError::Unexpected(
+                "the pasteboard refused the text".to_owned(),
+            ));
         }
 
         Ok(())

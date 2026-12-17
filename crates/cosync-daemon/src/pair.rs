@@ -32,7 +32,6 @@ pub struct Options {
 pub async fn run(options: Options) -> Result<()> {
     let identity = load_or_create(&identity_path()?)?;
     let trust_path = trust_store_path()?;
-    let mut trust = TrustStore::load(&trust_path)?;
 
     let generated = options.code.is_none();
     let code = match options.code {
@@ -66,15 +65,17 @@ pub async fn run(options: Options) -> Result<()> {
     })
     .await?;
 
-    trust.pin(TrustedPeer {
-        device_id: peer.device_id.clone(),
-        signing_public: peer.signing_public,
-        agreement_public: peer.agreement_public,
-        name: peer.name.clone(),
-        device_type: peer.device_type,
-        paired_at: now_seconds(),
-    });
-    trust.save(&trust_path)?;
+    // Locked: the node may be writing the same file right now.
+    TrustStore::update(&trust_path, |trust| {
+        trust.pin(TrustedPeer {
+            device_id: peer.device_id.clone(),
+            signing_public: peer.signing_public,
+            agreement_public: peer.agreement_public,
+            name: peer.name.clone(),
+            device_type: peer.device_type,
+            paired_at: now_seconds(),
+        });
+    })?;
 
     println!();
     println!("Paired with {}.", peer.name);
