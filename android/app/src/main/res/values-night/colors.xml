@@ -1,12 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The dark theme: the same roles, tuned for a dark window. -->
-    <color name="primary">#2DD4BF</color>
-    <color name="primary_dark">#99F6E4</color>
-    <color name="status_bg">#10312D</color>
-    <color name="status_text">#8FE8DF</color>
-    <color name="surface">#1E2322</color>
-    <color name="on_surface">#ECF1EF</color>
-    <color name="muted">#9AA5A0</color>
-    <color name="outline">#333B39</color>
+    <!-- The dark theme: the same roles, from the inverse palette of the
+         design (inverse-surface, inverse-on-surface, inverse-primary). -->
+    <color name="primary">#96D4B2</color>
+    <color name="primary_dark">#B1F0CD</color>
+    <color name="primary_container">#96D4B2</color>
+    <color name="on_primary">#003824</color>
+    <color name="secondary_container">#354C3F</color>
+    <color name="on_secondary_container">#CFE9D8</color>
+    <color name="status_bg">#3A3A35</color>
+    <color name="status_text">#C0C9C1</color>
+    <color name="surface">#31312D</color>
+    <color name="surface_low">#3A3A35</color>
+    <color name="surface_high">#454540</color>
+    <color name="surface_highest">#4F4F49</color>
+    <color name="on_surface">#F3F0EA</color>
+    <color name="on_surface_variant">#C0C9C1</color>
+    <color name="muted">#A9AFA9</color>
+    <color name="outline">#707972</color>
+    <color name="error">#FFB4AB</color>
 </resources>

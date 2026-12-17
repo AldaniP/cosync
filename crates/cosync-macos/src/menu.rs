@@ -470,22 +470,30 @@ fn rebuild() {
             .collect();
     }
 
+    let connected = state
+        .devices
+        .iter()
+        .filter(|device| device.connected)
+        .count();
     let title = if state.status.is_empty() {
-        "CoSync".to_owned()
+        format!(
+            "CoSync · {connected} device{} connected",
+            if connected == 1 { "" } else { "s" }
+        )
     } else {
-        format!("CoSync - {}", state.status)
+        format!("CoSync · {}", state.status)
     };
     menu.addItem(&disabled_item(mtm, &title));
 
     menu.addItem(&NSMenuItem::separatorItem(mtm));
 
     if !state.pending_pairings.is_empty() {
-        menu.addItem(&disabled_item(mtm, "Pairing Requests:"));
+        menu.addItem(&disabled_item(mtm, "PAIRING REQUESTS"));
         for (index, (device_id, code)) in state.pending_pairings.iter().enumerate() {
             // Char based: a device id is ASCII today, but a byte slice
             // would panic if that ever changed.
             let short_id: String = device_id.chars().take(8).collect();
-            let desc = format!("Pairing with {short_id} - Verify code {code} matches other device");
+            let desc = format!("Pairing with {short_id} · code {code}");
             menu.addItem(&disabled_item(mtm, &desc));
             let accept_title = format!("  Confirm Pairing ({code})");
             menu.addItem(&action_item(mtm, &accept_title, 2000 + index as isize));
@@ -498,7 +506,7 @@ fn rebuild() {
     if state.devices.is_empty() {
         menu.addItem(&disabled_item(mtm, "No devices yet"));
     } else {
-        menu.addItem(&disabled_item(mtm, "Devices:"));
+        menu.addItem(&disabled_item(mtm, "DEVICES"));
 
         for (index, device) in state.devices.iter().enumerate() {
             let base = DEVICE_TAG_BASE + index as isize * 10;
@@ -578,7 +586,7 @@ fn rebuild() {
             .iter()
             .find(|device| device.device_id == device_id)
             .map(|device| device.name.clone())
-            .unwrap_or_else(|| device_id[..8.min(device_id.len())].to_owned());
+            .unwrap_or_else(|| device_id.chars().take(8).collect());
         menu.addItem(&action_item(
             mtm,
             &format!("Stop Ringing ({name})"),
@@ -589,6 +597,10 @@ fn rebuild() {
     menu.addItem(&action_item(mtm, "Show Pairing Code...", PAIR_SHOW_TAG));
     menu.addItem(&action_item(mtm, "Pair with Code...", PAIR_TAG));
     menu.addItem(&action_item(mtm, "Check for Updates...", UPDATE_TAG));
+    menu.addItem(&disabled_item(
+        mtm,
+        &format!("CoSync v{}", env!("CARGO_PKG_VERSION")),
+    ));
     menu.addItem(&action_item(mtm, "Quit CoSync", QUIT_TAG));
 }
 

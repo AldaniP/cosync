@@ -290,6 +290,10 @@ class MainActivity : AppCompatActivity() {
             CoSyncNative.nativeSendInputClick(1)
         }
 
+        findViewById<Button>(R.id.btnLeftClick).setOnClickListener {
+            CoSyncNative.nativeSendInputClick(0)
+        }
+
         btnSendText.setOnClickListener {
             val text = inputText.text.toString()
             if (text.isNotEmpty()) {
