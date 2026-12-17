@@ -19,6 +19,17 @@ data class DeviceRow(
     val paired: Boolean
 )
 
+/** One notification received from a peer. */
+data class NotificationRow(
+    val deviceId: String,
+    val id: String,
+    val app: String,
+    val title: String,
+    val text: String,
+    val time: Long,
+    val canReply: Boolean
+)
+
 data class CoSyncState(
     val text: String,
     val peers: List<Pair<String, String>>,
@@ -29,7 +40,11 @@ data class CoSyncState(
     /** The devices that are connected or were paired. */
     val devices: List<DeviceRow>,
     /** What the Mac is playing, when it said so. */
-    val media: String? = null
+    val media: String? = null,
+    /** Notifications received from the other devices, newest first. */
+    val notifications: List<NotificationRow> = emptyList(),
+    /** A short log of transfers and shares, newest first. */
+    val history: List<String> = emptyList()
 )
 
 object CoSyncStatus {
@@ -111,5 +126,30 @@ object CoSyncStatus {
     @Synchronized
     fun devices(list: List<DeviceRow>) {
         state = state.copy(devices = list)
+    }
+
+    /** Adds a notification that arrived from a peer. */
+    @Synchronized
+    fun notificationReceived(row: NotificationRow) {
+        val list = (listOf(row) + state.notifications.filterNot {
+            it.id == row.id && it.deviceId == row.deviceId
+        }).take(30)
+        state = state.copy(notifications = list)
+    }
+
+    /** Removes a notification the peer dismissed. */
+    @Synchronized
+    fun notificationDismissed(deviceId: String, id: String) {
+        state = state.copy(
+            notifications = state.notifications.filterNot {
+                it.deviceId == deviceId && it.id == id
+            }
+        )
+    }
+
+    /** Records a transfer in the short history. */
+    @Synchronized
+    fun historyEntry(entry: String) {
+        state = state.copy(history = (listOf(entry) + state.history).take(10))
     }
 }

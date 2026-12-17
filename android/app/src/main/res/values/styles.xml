@@ -3,7 +3,7 @@
         <item name="android:windowBackground">@color/surface</item>
         <item name="android:statusBarColor">@color/surface</item>
         <item name="android:navigationBarColor">@color/surface</item>
-        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightStatusBar">false</item>
     </style>
 
     <!-- The small upper case label above a block. -->
@@ -14,17 +14,16 @@
         <item name="android:fontFamily">monospace</item>
         <item name="android:textColor">@color/on_surface_variant</item>
         <item name="android:textSize">11sp</item>
-        <item name="android:textStyle">bold</item>
     </style>
 
-    <!-- A flat text action: "File", "Ping", "Share clipboard". -->
+    <!-- A flat text action: "Prev", "Ping", "Kelola". -->
     <style name="TextButton" parent="Widget.AppCompat.Button.Borderless.Colored">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:minWidth">0dp</item>
         <item name="android:minHeight">0dp</item>
         <item name="android:paddingLeft">0dp</item>
-        <item name="android:paddingRight">10dp</item>
+        <item name="android:paddingRight">12dp</item>
         <item name="android:paddingTop">4dp</item>
         <item name="android:paddingBottom">4dp</item>
         <item name="android:fontFamily">monospace</item>
@@ -33,7 +32,7 @@
         <item name="android:textSize">12sp</item>
     </style>
 
-    <!-- A small bordered button, used for L / R and short technical actions. -->
+    <!-- A small bordered button. -->
     <style name="MiniButton">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
@@ -70,7 +69,32 @@
         <item name="android:paddingTop">2dp</item>
         <item name="android:paddingBottom">2dp</item>
         <item name="android:textColor">@color/on_surface_variant</item>
-        <item name="android:textSize">11sp</item>
+        <item name="android:textSize">10sp</item>
+    </style>
+
+    <!-- One plugin line in the settings screen. -->
+    <style name="PluginRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:paddingTop">10dp</item>
+        <item name="android:paddingBottom">10dp</item>
+    </style>
+
+    <style name="PluginName">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/on_surface</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <style name="PluginDetail">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">2dp</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:textColor">@color/muted</item>
+        <item name="android:textSize">10sp</item>
     </style>
 
     <style name="Theme.CoSync.Translucent" parent="Theme.AppCompat.NoActionBar">

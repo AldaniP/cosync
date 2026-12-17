@@ -51,7 +51,7 @@
             android:paddingLeft="2dp"
             android:paddingRight="8dp"
             android:text="·"
-            android:textColor="@color/outline" />
+            android:textColor="@color/outline_strong" />
 
         <Button
             android:id="@+id/btnPing"
@@ -64,7 +64,7 @@
             android:paddingLeft="2dp"
             android:paddingRight="8dp"
             android:text="·"
-            android:textColor="@color/outline" />
+            android:textColor="@color/outline_strong" />
 
         <Button
             android:id="@+id/btnForget"

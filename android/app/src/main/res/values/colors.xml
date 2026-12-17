@@ -3,23 +3,28 @@
     <!-- The same colour the icon's gradient starts from. -->
     <color name="ic_launcher_background">#0DB5A6</color>
 
-    <!-- The palette of the UI: warm paper, ink and one signal green
-         ("quiet instrument", the same language as the macOS menu). -->
-    <color name="primary">#125238</color>
-    <color name="primary_dark">#0E3F2B</color>
-    <color name="primary_container">#2F6B4F</color>
-    <color name="on_primary">#FFFFFF</color>
-    <color name="secondary_container">#CFE9D8</color>
-    <color name="on_secondary_container">#536A5C</color>
-    <color name="status_bg">#F6F3ED</color>
-    <color name="status_text">#404943</color>
-    <color name="surface">#FCF9F3</color>
-    <color name="surface_low">#F6F3ED</color>
-    <color name="surface_high">#EBE8E2</color>
-    <color name="surface_highest">#E5E2DC</color>
-    <color name="on_surface">#1C1C18</color>
-    <color name="on_surface_variant">#404943</color>
-    <color name="muted">#707972</color>
-    <color name="outline">#C0C9C1</color>
-    <color name="error">#BA1A1A</color>
+    <!-- The palette of the UI, from the Penpot design: near-black paper,
+         soft cards, one signal green. -->
+    <color name="primary">#00E5A0</color>
+    <color name="primary_dark">#00B07B</color>
+    <color name="primary_container">#00E5A0</color>
+    <color name="on_primary">#05140E</color>
+    <color name="secondary_container">#173226</color>
+    <color name="on_secondary_container">#7FE7BE</color>
+    <color name="status_bg">#13151A</color>
+    <color name="status_text">#949BA8</color>
+    <color name="surface">#0A0B0D</color>
+    <color name="surface_low">#0F1115</color>
+    <color name="surface_high">#13151A</color>
+    <color name="surface_highest">#1B1E25</color>
+    <color name="on_surface">#F5F7FA</color>
+    <color name="on_surface_variant">#949BA8</color>
+    <color name="muted">#616876</color>
+    <color name="outline">#222630</color>
+    <color name="outline_strong">#2E3340</color>
+    <color name="warning">#FFB020</color>
+    <color name="warning_bg">#291E08</color>
+    <color name="danger">#FF4D5E</color>
+    <color name="danger_bg">#2B1015</color>
+    <color name="error">#FF4D5E</color>
 </resources>

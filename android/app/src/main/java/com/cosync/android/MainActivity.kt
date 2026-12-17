@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -64,6 +65,32 @@ class MainActivity : AppCompatActivity() {
 
     /** The device id, read from disk once instead of every second. */
     private var cachedDeviceId: String? = null
+
+    /** The screens of the tab bar and their navigation items. */
+    private var screens: List<Screen> = emptyList()
+
+    /** The Perangkat detail screen, which has no tab of its own. */
+    private var devicesScreen: View? = null
+
+    /** What the notification list was last drawn from. */
+    private var lastNotifSignature: String? = null
+
+    /** What the transfer history was last drawn from. */
+    private var lastHistorySignature: String? = null
+
+    private var connStatusView: TextView? = null
+    private var heroNameView: TextView? = null
+    private var heroMetaView: TextView? = null
+    private var shareTargetView: TextView? = null
+    private var remoteTargetView: TextView? = null
+    private var macStateView: TextView? = null
+    private var phoneBatteryView: TextView? = null
+    private var clipboardWellView: TextView? = null
+    private var clipboardShareView: TextView? = null
+    private var notifListView: LinearLayout? = null
+    private var notifEmptyView: TextView? = null
+    private var shareHistoryView: LinearLayout? = null
+    private var shareHistoryEmptyView: TextView? = null
 
     /** What the device list was last drawn from, so it is not rebuilt every second. */
     private var lastDeviceSignature: String? = null
@@ -302,16 +329,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        btnSendClipboard.setOnClickListener {
-            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val text = clipboard.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
-            if (!text.isNullOrEmpty()) {
-                CoSyncService.sendClipboard(this, text)
-                Toast.makeText(this, "Clipboard sent!", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this, "Clipboard is empty", Toast.LENGTH_SHORT).show()
-            }
-        }
+        btnSendClipboard.setOnClickListener { sendClipboard() }
 
         btnCheckUpdates.setOnClickListener {
             btnCheckUpdates.isEnabled = false
@@ -367,6 +385,106 @@ class MainActivity : AppCompatActivity() {
                         .show()
                 }
             }
+        }
+
+        connStatusView = findViewById(R.id.txtConnStatus)
+        heroNameView = findViewById(R.id.heroName)
+        heroMetaView = findViewById(R.id.heroMeta)
+        shareTargetView = findViewById(R.id.txtShareTarget)
+        remoteTargetView = findViewById(R.id.txtRemoteTarget)
+        macStateView = findViewById(R.id.txtMacState)
+        phoneBatteryView = findViewById(R.id.txtPhoneBattery)
+        clipboardWellView = findViewById(R.id.txtClipboardWell)
+        clipboardShareView = findViewById(R.id.txtClipboardShare)
+        notifListView = findViewById(R.id.notifList)
+        notifEmptyView = findViewById(R.id.notifEmpty)
+        shareHistoryView = findViewById(R.id.shareHistory)
+        shareHistoryEmptyView = findViewById(R.id.shareHistoryEmpty)
+        devicesScreen = findViewById(R.id.screenDevices)
+
+        // Tabs: one screen is visible at a time.
+        screens = listOf(
+            Screen(findViewById(R.id.screenHome), findViewById(R.id.navHome), findViewById(R.id.navBarHome), findViewById(R.id.navLabelHome)),
+            Screen(findViewById(R.id.screenShare), findViewById(R.id.navShare), findViewById(R.id.navBarShare), findViewById(R.id.navLabelShare)),
+            Screen(findViewById(R.id.screenRemote), findViewById(R.id.navRemote), findViewById(R.id.navBarRemote), findViewById(R.id.navLabelRemote)),
+            Screen(findViewById(R.id.screenNotif), findViewById(R.id.navNotif), findViewById(R.id.navBarNotif), findViewById(R.id.navLabelNotif))
+        )
+        screens.forEachIndexed { index, screen ->
+            screen.nav.setOnClickListener { showScreen(index) }
+        }
+
+        // The Perangkat screen is a detail screen, not a tab.
+        findViewById<View>(R.id.rowPerangkat).setOnClickListener { showScreen(4) }
+        findViewById<View>(R.id.rowBack).setOnClickListener { showScreen(0) }
+        findViewById<View>(R.id.rowKirim).setOnClickListener { showScreen(1) }
+        findViewById<View>(R.id.rowRemote).setOnClickListener { showScreen(2) }
+        findViewById<View>(R.id.rowNotif).setOnClickListener { showScreen(3) }
+        findViewById<View>(R.id.btnOpenShare).setOnClickListener { showScreen(1) }
+
+        showScreen(0)
+
+        findViewById<Button>(R.id.btnPingQuick).setOnClickListener {
+            val device = CoSyncStatus.state.devices.firstOrNull { it.connected }
+            if (device == null) {
+                Toast.makeText(this, "No connected device", Toast.LENGTH_SHORT).show()
+            } else {
+                CoSyncService.sendPing(this, device.deviceId)
+            }
+        }
+
+        findViewById<Button>(R.id.btnPickFile).setOnClickListener {
+            val device = CoSyncStatus.state.devices.firstOrNull { it.connected }
+            if (device == null) {
+                Toast.makeText(this, "No connected device", Toast.LENGTH_SHORT).show()
+            } else {
+                pendingFileDevice = device.deviceId
+                openFileForDevice.launch(arrayOf("*/*"))
+            }
+        }
+
+        val shareInput = findViewById<EditText>(R.id.shareInput)
+        findViewById<Button>(R.id.shareSend).setOnClickListener {
+            val text = shareInput.text.toString().trim()
+            if (text.isEmpty()) {
+                return@setOnClickListener
+            }
+            val isUrl = text.startsWith("http://") || text.startsWith("https://")
+            CoSyncService.sendText(this, text, isUrl)
+            shareInput.setText("")
+        }
+
+        findViewById<Button>(R.id.btnSendClipboardShare).setOnClickListener { sendClipboard() }
+
+        // The mode tabs of the Kirim screen.
+        val modeFile = findViewById<TextView>(R.id.modeFile)
+        val modeText = findViewById<TextView>(R.id.modeText)
+        val modeLink = findViewById<TextView>(R.id.modeLink)
+        val groupText = findViewById<View>(R.id.groupText)
+        val btnPickFile = findViewById<View>(R.id.btnPickFile)
+
+        fun selectMode(mode: Int) {
+            val file = mode == 0
+            groupText.visibility = if (file) View.GONE else View.VISIBLE
+            btnPickFile.visibility = if (file) View.VISIBLE else View.GONE
+            for ((index, view) in listOf(modeFile, modeText, modeLink).withIndex()) {
+                view.setTextColor(getColor(if (index == mode) R.color.on_surface else R.color.muted))
+            }
+            shareInput.hint = if (mode == 2) "https://..." else "Tulis teks atau tautan..."
+        }
+        modeFile.setOnClickListener { selectMode(0) }
+        modeText.setOnClickListener { selectMode(1) }
+        modeLink.setOnClickListener { selectMode(2) }
+    }
+
+    /** Sends the phone clipboard to every connected device. */
+    private fun sendClipboard() {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val text = clipboard.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+        if (!text.isNullOrEmpty()) {
+            CoSyncService.sendClipboard(this, text)
+            Toast.makeText(this, "Clipboard sent!", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "Clipboard is empty", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -442,6 +560,41 @@ class MainActivity : AppCompatActivity() {
     private fun showStatus() {
         val state = CoSyncStatus.state
         mediaView?.text = state.media ?: "Nothing playing"
+
+        val connected = state.devices.filter { it.connected }
+        val primary = connected.firstOrNull() ?: state.devices.firstOrNull()
+
+        connStatusView?.text =
+            if (connected.isEmpty()) "Tidak terhubung" else "Terhubung · ${connected.size}"
+        heroNameView?.text = primary?.name ?: "Belum ada perangkat"
+        heroMetaView?.text = when {
+            primary == null -> "Pairing lewat layar Perangkat"
+            primary.connected -> "Terhubung · ${primary.type}"
+            else -> "Tidak terhubung · ${primary.type}"
+        }
+        shareTargetView?.text = "Tujuan: ${primary?.name ?: "-"}"
+        remoteTargetView?.text = primary?.name ?: "-"
+        macStateView?.text =
+            if (connected.isEmpty()) "Tidak terhubung" else "${connected.size} terhubung"
+
+        val battery = (getSystemService(Context.BATTERY_SERVICE) as BatteryManager)
+            .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        phoneBatteryView?.text = "$battery%"
+
+        // The clipboard of the phone, shown in both wells. Reading it is
+        // allowed while the activity is focused.
+        val clipboardText = try {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+        } catch (e: Exception) {
+            null
+        }
+        val clipLabel = if (clipboardText.isNullOrEmpty()) "(clipboard kosong)" else clipboardText
+        if (clipboardWellView?.text != clipLabel) clipboardWellView?.text = clipLabel
+        if (clipboardShareView?.text != clipLabel) clipboardShareView?.text = clipLabel
+
+        renderNotifications(state.notifications)
+        renderHistory(state.history)
 
         // The node starts in the background, so the identifier is often not
         // ready when the screen opens. It is read from disk once and then
@@ -728,4 +881,99 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cancel", null)
             .show()
     }
+
+    /** Shows one screen of the tab bar and marks its tab. */
+    private fun showScreen(index: Int) {
+        // The Perangkat screen is a detail screen: it has no tab, and it
+        // belongs to the Beranda tab while it is open.
+        devicesScreen?.visibility = if (index == 4) View.VISIBLE else View.GONE
+
+        screens.forEachIndexed { position, screen ->
+            screen.view.visibility = if (position == index) View.VISIBLE else View.GONE
+
+            val active = position == index || (index == 4 && position == 0)
+            screen.bar.setBackgroundColor(
+                getColor(if (active) R.color.primary else R.color.surface)
+            )
+            screen.label.setTextColor(
+                getColor(if (active) R.color.on_surface else R.color.muted)
+            )
+        }
+    }
+
+    /** Draws the notifications received from other devices. */
+    private fun renderNotifications(list: List<NotificationRow>) {
+        val container = notifListView ?: return
+        notifEmptyView?.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+
+        val signature = list.joinToString(";") { "${it.deviceId}:${it.id}" }
+        if (signature == lastNotifSignature) {
+            return
+        }
+        lastNotifSignature = signature
+
+        container.removeAllViews()
+        for (row in list) {
+            val view = layoutInflater.inflate(R.layout.item_notification, container, false)
+            view.findViewById<TextView>(R.id.notifApp).text = row.app
+            view.findViewById<TextView>(R.id.notifTitle).text = row.title
+            view.findViewById<TextView>(R.id.notifText).text = row.text
+            view.findViewById<TextView>(R.id.notifTime).text =
+                java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                    .format(java.util.Date(row.time))
+
+            val reply = view.findViewById<TextView>(R.id.btnNotifReply)
+            reply.visibility = if (row.canReply) View.VISIBLE else View.GONE
+            reply.setOnClickListener { askReply(row) }
+
+            container.addView(view)
+        }
+    }
+
+    /** Asks for a reply and sends it back to the device that posted it. */
+    private fun askReply(row: NotificationRow) {
+        val input = EditText(this)
+        AlertDialog.Builder(this)
+            .setTitle("Balas ${row.app}")
+            .setView(input)
+            .setPositiveButton("Kirim") { _, _ ->
+                val text = input.text.toString().trim()
+                if (text.isNotEmpty()) {
+                    CoSyncNative.nativeSendNotificationReply(row.deviceId, row.id, text)
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    /** Draws the short transfer history of the Kirim screen. */
+    private fun renderHistory(entries: List<String>) {
+        val container = shareHistoryView ?: return
+        shareHistoryEmptyView?.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
+
+        val signature = entries.joinToString(";")
+        if (signature == lastHistorySignature) {
+            return
+        }
+        lastHistorySignature = signature
+
+        container.removeAllViews()
+        for (entry in entries) {
+            val text = TextView(this).apply {
+                this.text = entry
+                setTextColor(getColor(R.color.on_surface_variant))
+                textSize = 12f
+                setPadding(0, 6, 0, 6)
+            }
+            container.addView(text)
+        }
+    }
 }
+
+/** One screen of the tab bar with its navigation item. */
+private data class Screen(
+    val view: View,
+    val nav: View,
+    val bar: View,
+    val label: TextView
+)

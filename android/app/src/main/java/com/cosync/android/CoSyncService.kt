@@ -544,10 +544,24 @@ class CoSyncService : Service() {
                 audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
             }
             "NOTIFICATION_POSTED" -> {
+                val deviceId = parts.getOrNull(1) ?: ""
+                // The id is hex encoded: it contains the '|' delimiter.
+                val id = hexToString(parts.getOrNull(2) ?: "")
                 val app = parts.getOrNull(4) ?: "Device"
                 val title = hexToString(parts.getOrNull(5) ?: "")
                 val text = hexToString(parts.getOrNull(6) ?: "")
+                val time = parts.getOrNull(7)?.toLongOrNull() ?: System.currentTimeMillis()
+                val canReply = parts.getOrNull(8) == "1"
+
+                CoSyncStatus.notificationReceived(
+                    NotificationRow(deviceId, id, app, title, text, time, canReply)
+                )
                 showToastNotification("$app: $title", text)
+            }
+            "NOTIFICATION_DISMISSED" -> {
+                val deviceId = parts.getOrNull(1) ?: ""
+                val id = hexToString(parts.getOrNull(2) ?: "")
+                CoSyncStatus.notificationDismissed(deviceId, id)
             }
             "PING" -> {
                 val deviceId = parts.getOrNull(1) ?: ""
@@ -590,6 +604,7 @@ class CoSyncService : Service() {
                 // Name and payload are hex encoded: both are free text.
                 val name = hexToString(parts.getOrNull(2) ?: "item")
                 val payload = hexToString(parts.getOrNull(3) ?: "")
+                CoSyncStatus.historyEntry("$kind: $name")
                 handleShareReceived(kind, name, payload)
             }
             "NOTIFICATION_REPLY" -> {
