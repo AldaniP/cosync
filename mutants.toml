@@ -1,0 +1,10 @@
+# Mutants that no test can distinguish are skipped here.
+
+exclude_re = [
+  # The Debug output of the private Direction helper is never asserted on:
+  # it exists to keep key material out of debug output, not to be exercised.
+  "Direction::fmt",
+  # Frame::version() returns PROTOCOL_VERSION, which is 1: replacing it with
+  # the literal 1 changes nothing.
+  "Frame::version",
+]

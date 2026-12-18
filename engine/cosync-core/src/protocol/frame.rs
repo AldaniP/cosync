@@ -505,6 +505,50 @@ mod tests {
     }
 
     #[test]
+    fn the_packet_type_names_are_stable() {
+        assert_eq!(PacketType::Hello.as_str(), "HELLO");
+        assert_eq!(PacketType::Stream.as_str(), "STREAM");
+        assert_eq!(format!("{}", PacketType::Ping), "PING");
+    }
+
+    #[test]
+    fn the_flags_combine_and_report() {
+        let none = FrameFlags::NONE;
+        assert!(none.is_empty());
+
+        let more = FrameFlags::MORE;
+        assert!(!more.is_empty());
+
+        // Overlapping bits: or and xor differ here, so a mutated `|` is caught.
+        assert_eq!((more | more).bits(), more.bits());
+
+        let both = more | FrameFlags::ACK_REQUIRED;
+        assert!(both.contains(more));
+        assert!(both.contains(FrameFlags::ACK_REQUIRED));
+        assert_eq!(format!("{both}"), "0x0006");
+
+        let mut assigned = FrameFlags::MORE;
+        assigned |= FrameFlags::ACK_REQUIRED;
+        assert_eq!(assigned.bits(), both.bits());
+    }
+
+    #[test]
+    fn the_body_can_be_taken_out() {
+        let frame = Frame::new(PacketType::Data, vec![7, 8]).expect("valid frame");
+        assert_eq!(frame.into_body(), vec![7, 8]);
+    }
+
+    #[test]
+    fn a_body_of_exactly_the_maximum_is_accepted() {
+        // The limit is inclusive: rejecting `MAX_FRAME_LEN` itself would
+        // break the largest legal frame.
+        let frame = Frame::new(PacketType::Data, vec![0u8; MAX_FRAME_LEN]).expect("valid frame");
+        let bytes = frame.encode();
+
+        assert!(matches!(Frame::decode(&bytes), Ok(Decode::Complete { .. })));
+    }
+
+    #[test]
     fn consumed_length_allows_streaming() {
         let first = Frame::new(PacketType::Ping, Vec::new()).expect("valid frame");
         let second = Frame::new(PacketType::Data, vec![7]).expect("valid frame");

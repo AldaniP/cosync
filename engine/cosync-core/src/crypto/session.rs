@@ -456,6 +456,54 @@ mod tests {
     }
 
     #[test]
+    fn the_halves_report_their_keys() {
+        let client_to_server = [0x11u8; 32];
+        let server_to_client = [0x22u8; 32];
+
+        let (client_send, _) =
+            Session::new(Role::Client, client_to_server, server_to_client, [0; 32]).split();
+        assert_eq!(client_send.key(), client_to_server);
+
+        let (_, client_recv) =
+            Session::new(Role::Client, client_to_server, server_to_client, [0; 32]).split();
+        assert_eq!(client_recv.key(), server_to_client);
+    }
+
+    #[test]
+    fn buffered_reports_the_frames_that_wait() {
+        let (client, server) = pair();
+        let (mut send, _) = client.split();
+        let (_send, mut recv) = server.split();
+        let header = [0u8; HEADER_LEN];
+
+        let first = send.seal(&header, b"one").expect("seals");
+        let second = send.seal(&header, b"two").expect("seals");
+
+        assert_eq!(recv.buffered(), 0);
+
+        // The second arrives first: it is held back until the first comes.
+        assert_eq!(
+            recv.open(&header, &second, PacketType::Data)
+                .expect("buffers"),
+            None
+        );
+        assert_eq!(recv.buffered(), 1);
+
+        // The first closes the gap: one frame is handed out, one stays ready.
+        assert!(recv
+            .open(&header, &first, PacketType::Data)
+            .expect("opens")
+            .is_some());
+        assert_eq!(recv.buffered(), 1);
+
+        assert_eq!(
+            recv.next_ready().map(|(_, body)| body),
+            Some(b"two".to_vec())
+        );
+        assert_eq!(recv.buffered(), 0);
+    }
+
+    #[test]
     fn the_role_is_reported_correctly() {
         let (client, server) = pair();
         assert_eq!(client.role(), Role::Client);

@@ -354,6 +354,44 @@ mod tests {
     }
 
     #[test]
+    fn the_accessors_report_the_map() {
+        let mut body = Body::new();
+        assert!(body.is_empty());
+        assert_eq!(body.len(), 0);
+        assert!(!body.contains_key("x"));
+        assert_eq!(body.iter().count(), 0);
+        assert_eq!(body.entries().count(), 0);
+
+        body.insert_str("x", "1");
+        assert!(!body.is_empty());
+        assert_eq!(body.len(), 1);
+        assert!(body.contains_key("x"));
+
+        // The content, not just the count: an iterator that yields
+        // something else must fail too.
+        assert_eq!(
+            body.iter().map(|(key, _)| key).collect::<Vec<_>>(),
+            vec!["x"]
+        );
+        assert_eq!(
+            body.entries().collect::<Vec<_>>(),
+            vec![("x", "\"1\"".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_required_bool_is_read_both_ways() {
+        let mut body = Body::new();
+        body.insert_bool("flag", true);
+        assert!(body.require_bool("flag").expect("present"));
+
+        body.insert_bool("flag", false);
+        assert!(!body.require_bool("flag").expect("present"));
+
+        assert!(Body::new().require_bool("flag").is_err());
+    }
+
+    #[test]
     fn round_trip_text_and_numbers() {
         let mut body = Body::new();
         body.insert_str("name", "MacBook");
