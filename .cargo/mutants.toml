@@ -1,9 +1,13 @@
 # Mutants that no test can distinguish are skipped here.
+#
+# cargo-mutants reads this file from `.cargo/mutants.toml` (not from the
+# repository root), and `exclude_re` matches the full mutant name as printed
+# by `cargo mutants --list`.
 
 exclude_re = [
   # The Debug output of the private Direction helper is never asserted on:
   # it exists to keep key material out of debug output, not to be exercised.
-  "Direction::fmt",
+  "Direction.*fmt",
   # Frame::version() returns PROTOCOL_VERSION, which is 1: replacing it with
   # the literal 1 changes nothing.
   "Frame::version",
