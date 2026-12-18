@@ -1,10 +1,10 @@
 # CoSync Wire Protocol Specification
 
 **Protocol version:** 1
-**Status:** Draft (M0). Sections marked *(planned)* are agreed in `PLAN.md` but
-not yet implemented.
+**Status:** Stable. Implemented by CoSync 0.3.x on macOS, Android and the
+headless daemon.
 
-This document is normative. `crates/cosync-core/tests/wire_vectors.rs` contains
+This document is normative. `engine/cosync-core/tests/wire_vectors.rs` contains
 golden vectors derived from it; if the implementation and this document
 disagree, the implementation is wrong.
 
@@ -76,9 +76,10 @@ clear and are never accepted inside an established session.
 | Limit | Value | Rationale |
 |---|---|---|
 | `MAX_FRAME_LEN` | 131072 (128 KiB) | Bounds the allocation an attacker can force per frame |
-| Maximum unpaired sessions | 16 | Bounds memory if a peer floods us with connections |
+| Maximum concurrent handshakes | 32 | Bounds memory if a peer floods us with connections |
+| Pending handshake timeout | 120 s | A half-open handshake is dropped instead of kept forever |
 
-A body larger than `MAX_FRAME_LEN` is **MUST** be rejected before any
+A body larger than `MAX_FRAME_LEN` **MUST** be rejected before any
 allocation. File payloads are chunked into `STREAM` frames instead of being
 sent as one oversized frame.
 
@@ -103,7 +104,7 @@ DATA { "t": "cosync.clipboard.set", "text": "hello", ... }
 
 ---
 
-## 4. Session handshake *(planned — M1)*
+## 4. Session handshake
 
 ### 4.1 Identity
 
@@ -209,7 +210,7 @@ state machine bugs.
 
 ---
 
-## 5. Pairing and trust *(planned — M1)*
+## 5. Pairing and trust
 
 ### 5.1 Principles
 
@@ -235,40 +236,53 @@ sas = HKDF-SHA256(ikm = transcript, salt = "cosync-verify", info = "sas")
 The code is displayed on both devices. The user confirms on both sides. The
 confirmation pins the peer's `signing_pub` and `x_pub` in the `TrustStore`.
 
-### 5.3 Fast-pair on a trusted network
+### 5.3 Pair states
 
-A user can mark a subnet as *trusted* (for example "Home" or "Office"). Within
-that subnet the pairing prompt appears immediately with the code pre-filled,
-and a single click completes it. This is a UX shortcut, not a security bypass:
-the pin is still created, and it is still verified on every later connection.
+`PairState` has four values:
 
-### 5.4 Pair states
-
-```
-NotPaired ──request──► Requested ──accept──► Paired
-    ▲                     │
-    └──peer requests──────┘
-```
+| State | Meaning | Transitions |
+|---|---|---|
+| `NotPaired` | The devices have never been paired | → `Requested` when we ask, → `RequestedByPeer` when the peer asks |
+| `Requested` | We asked and are waiting for an answer | → `Paired` on accept, back to `NotPaired` on reject or timeout |
+| `RequestedByPeer` | The peer asked and is waiting for our answer | → `Paired` when we accept, back to `NotPaired` when we decline |
+| `Paired` | The peer's keys are pinned | Back to `NotPaired` when the pin is removed |
 
 * `kdeconnect`-style unpair requests are not used; `CLOSE` ends a session,
   `TrustStore` deletion unpairs.
-* A pairing request that is not answered within 30 seconds times out.
+* A pairing request that is not answered within 120 seconds is dropped.
+* There is no "trusted network" shortcut: a subnet match never pre-fills or
+  auto-accepts a pairing. The only network-independent flow is the code
+  rendezvous in §8.3.
 
 ---
 
-## 6. Plugin packets *(planned — M2/M3/M6)*
+## 6. Plugin packets
 
 All plugin packets are `DATA` frames. The field `t` carries the plugin packet
-type, and the remaining fields carry the payload.
+type, and the remaining fields carry the payload. `STREAM` and `ACK` frames
+carry the same `t` field so a receiver can route them to the plugin that owns
+the transfer.
 
 | Plugin packet type | Direction | Fields |
 |---|---|---|
-| `cosync.clipboard.set` | both | `text`, optional `files` |
-| `cosync.share.begin` | both | `id`, `kind` (`file`/`url`/`text`), `name`, `size`, `mime`, `sha256` |
-| `cosync.share.done` | both | `id`, `ok`, optional `error` |
-| `cosync.notification.post` | both | `id`, `app_id`, `app_name`, `title`, `text`, optional `icon`, `actions`, `replyable` |
-| `cosync.notification.action` | both | `id`, `action_id` |
+| `cosync.clipboard.set` | both | `text` |
+| `cosync.share.request` | both | `id`, `kind` (`file`/`text`/`url`), `name`, `size`, `sha256`; plus `text` or `url` for the inline kinds |
+| `cosync.share.stream` | both | `id`, `seq`, `data` (in a `STREAM` frame) |
+| `cosync.share.ack` | both | `id`, `ack_seq`, `win` (in an `ACK` frame) |
+| `cosync.share.done` | both | `id`, `ok`, optional `sha256`, optional `error` |
+| `cosync.notification.post` | both | `id`, `pkg`, `app`, `title`, `text`, `time`, `reply`, optional `conv` |
+| `cosync.notification.dismiss` | both | `id` |
 | `cosync.notification.reply` | both | `id`, `text` |
+| `cosync.media.info` | both | `playing`, `title`, `artist`, `album`, `duration`, `position` |
+| `cosync.media.command` | both | `command` (`play`/`pause`/`next`/`previous`/`stop`) |
+| `cosync.battery` | both | `level` (0-100), `charging`, `low` |
+| `cosync.ping` | both | `message` |
+| `cosync.findmyphone.request` | both | `action` (`ring`/`stop`) |
+| `cosync.lock` | both | `lock` (boolean) |
+| `cosync.remoteinput` | both | `kind` (`move`/`click`/`scroll`/`key`); `move` and `scroll` carry `dx`, `dy`, `click` carries `button`, `key` carries `keysym`, `pressed` and optional `text` |
+
+Unknown plugin packet types are ignored by a peer that did not advertise them;
+capability negotiation below keeps them from being sent in the first place.
 
 ### 6.1 Capability negotiation
 
@@ -286,39 +300,44 @@ that advertised `cosync.clipboard.set` in their `caps_in`.
 
 ---
 
-## 7. File transfer *(planned — M3)*
+## 7. File transfer
 
 Files are chunked into `STREAM` frames on the **existing** session. No second
 TCP connection and no new listening port is opened, which means the transfer
 works unchanged through the WAN relay and is not affected by a firewall.
 
 ```
-DATA    { t: "cosync.share.begin", id, kind, name, size, mime, sha256 }
-STREAM  { id, seq, bytes }          x N
-ACK     { id, ack_seq, window }
-DATA    { t: "cosync.share.done", id, ok }
+DATA    { t: "cosync.share.request", id, kind, name, size, sha256 }
+STREAM  { t: "cosync.share.stream", id, seq, data }      x N
+ACK     { t: "cosync.share.ack", id, ack_seq, win }
+DATA    { t: "cosync.share.done", id, ok, sha256 }
 ```
 
-* Chunk size: 64 KiB on a LAN link, 16 KiB on the WAN relay.
-* `window` is the number of chunks the receiver is willing to accept; the
-  sender must not exceed it.
-* `sha256` is verified by the receiver over the whole file before the file is
-  announced as complete.
-* `DATA` and `PING` frames are prioritised over `STREAM` frames in the send
-  queue, so clipboard and notification traffic is not blocked behind a large
-  file transfer (no head-of-line blocking).
+* Chunk size: 32 KiB (`DEFAULT_CHUNK_SIZE`).
+* Flow control: a sliding window of 8 chunks (`WINDOW_SIZE`); the receiver
+  advertises its window in every `ACK`, and the sender waits for an
+  acknowledgement whenever the window is full.
+* Out-of-order chunks are buffered up to 32 chunks (`MAX_PENDING_CHUNKS`)
+  while the gap in front of them is filled.
+* The sender hashes the whole file before announcing it. The receiver checks
+  the SHA-256 over the reassembled file and only moves it from the temporary
+  location into the download folder after the check passes.
+* `cosync.share.done` is sent by the receiver as well: the sender waits for
+  that confirmation before it reports the transfer as completed.
+* Text snippets and URLs use the same request/done exchange with `kind`
+  `text` or `url`, but carry the content inline instead of a `STREAM`.
 
 ---
 
 ## 8. Transports
 
-### 8.1 LAN *(M1)*
+### 8.1 LAN
 
 | Mechanism | Detail |
 |---|---|
-| Discovery | UDP broadcast on port `17416`, payload `{device_id, fingerprint, tcp_port, nonce}` |
+| Discovery | UDP broadcast on port `17416`, payload `{device_id, fp, port, nonce}` |
 | Link | Direct TCP to the peer's port, then the session handshake |
-| Reconnect | Last known LAN address is probed in parallel with discovery, which keeps reconnects under 50 ms |
+| Reconnect | The last known LAN address is probed in parallel with discovery, so a reconnect does not wait for the next broadcast |
 
 Two details matter for correctness:
 
@@ -333,14 +352,14 @@ Two details matter for correctness:
   two pairing codes for one peer, and the user would have to confirm the
   right one.
 
-### 8.2 WAN *(M4)*
+### 8.2 WAN
 
 The peer is reached through a public MQTT broker over TLS. The broker is a
 pipe, not a participant: it never learns the contents of a message.
 
 | Aspect | Choice |
 |---|---|
-| Brokers | `broker.emqx.io` and `broker.hivemq.com`, both on port 8883. `test.mosquitto.org` is **refused**: it hands a wildcard subscription to every anonymous client, so a stranger could watch every topic that passes through it |
+| Brokers | `broker.emqx.io` and `broker.hivemq.com`, both on port 8883. `test.mosquitto.org` and `mqtt.eclipseprojects.io` are **refused**: the first hands a wildcard subscription to every anonymous client, so a stranger could watch every topic that passes through it; the second has been unreachable for a long time |
 | Topic | `cosync/v1/box/` + `hex(HMAC-SHA256(K_pair, "cosync-v1/wan-box" \|\| device_id \|\| hour)[0..16])` |
 | Rotation | The topic changes every hour |
 | Direction | Each device publishes on the topic that carries **its own** identifier and subscribes to the topic that carries the **peer's** |
@@ -381,8 +400,9 @@ sealed = {
 * The relay cannot read the ephemeral key, so it cannot compute the session
   key and cannot read the traffic.
 * The relay cannot forge a hello, because it does not know `K_pair`.
-* The relay cannot compute the pairing code, because that also comes from
-  `K_pair`.
+* The relay cannot compute the six-digit verification code: it is derived
+  from `K_pair`, the ephemeral agreement and both salts, and the relay knows
+  none of the secrets.
 * The ephemeral key still contributes to the session keys, so the session keeps
   forward secrecy: stealing `K_pair` later does not reveal an old session.
 
@@ -412,7 +432,7 @@ Copies are therefore spotted by their fingerprint and dropped.
 Both links are kept warm at the same time, so the switch does not have to wait
 for a connection to be set up. The local link always wins while it is healthy.
 
-### 8.3 Pairing without a shared network *(M4)*
+### 8.3 Pairing without a shared network
 
 The relay needs `K_pair`, and `K_pair` only exists after pairing. To pair two
 devices that have never met, and that share no network, they rendezvous on a
@@ -420,8 +440,9 @@ topic derived from a code the user carries over by hand.
 
 ```
 code       16 characters of Base32 = 80 bits, grouped abcd-efgh-ijkl-mnop
-secret     HKDF(code, "pair-code-secret")
-topic      "cosync/v1/pair/" + hex(HKDF(secret, "pair-topic")[0..16])
+secret     HKDF-SHA256(salt="cosync-v1", ikm=code,   info="pair-code-secret")
+topic      "cosync/v1/pair/" + hex(
+             HKDF-SHA256(salt="cosync-v1", ikm=secret, info="pair-topic")[0..16])
 ```
 
 Why 80 bits: any anonymous client may subscribe to a topic it can name, so
@@ -449,7 +470,7 @@ from the broker. Those echoes are recognised and dropped: an echo can never be
 opened, and a failed attempt would consume a receive counter the peer's next
 frame needs.
 
-### 8.4 Link selection *(M4)*
+### 8.4 Link selection
 
 ```
 cost(link) = base_cost(scope) + rtt_ms / 20 + staleness_penalty
@@ -457,8 +478,8 @@ base_cost: Local = 0     Internet = 500
 ```
 
 A LAN link always wins while it is healthy. When it dies, the WAN link is
-promoted automatically. The WAN link stays warm but idle, so the failover takes
-effect without a connection setup delay.
+promoted automatically. The WAN link is kept warm in parallel, so the failover
+takes effect without a connection setup delay.
 
 ---
 
@@ -472,9 +493,9 @@ effect without a connection setup delay.
 | Peer authentication | Ed25519 signature over the handshake transcript, plus static key pinning |
 | MITM detection | Pin mismatch aborts the session |
 | Replay protection | Random 24-byte nonce per session, transcript-bound signatures |
-| Downgrade protection | `ver` is bound into the transcript and checked |
-| Relay privacy | Blinded, daily-rotating MQTT topic; the broker sees ciphertext only |
-| Resource limits | Frame size cap, unpaired session cap, rate limiting *(planned)* |
+| Downgrade protection | `ver` is checked on every frame header, and after the handshake the header is AEAD associated data |
+| Relay privacy | Blinded, hourly-rotating MQTT topic; the broker sees ciphertext only |
+| Resource limits | Frame size cap, concurrent handshake cap; rate limiting *(planned)* |
 
 ---
 
@@ -483,3 +504,7 @@ effect without a connection setup delay.
 | Version | Change |
 |---|---|
 | 1 | Initial frame format, CBOR bodies, plugin packet catalogue |
+
+The frame version covers the wire format only. Plugin packet types can be
+added without a version bump, because a peer only sends what the other side
+advertised in `caps_in`, and an unknown type is ignored rather than fatal.

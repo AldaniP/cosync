@@ -1,0 +1,115 @@
+# Changelog
+
+All notable changes to CoSync are documented here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+and the project adheres to [Semantic Versioning](https://semver.org/).
+
+Releases before `0.3.0` are listed on
+[GitHub Releases](https://github.com/AldaniP/cosync/releases).
+
+## [Unreleased]
+
+### Changed
+
+- Documentation was restructured and completed: a rewritten README, an
+  updated normative protocol specification that matches the 0.3.x
+  implementation, and new architecture, building, CLI, platforms and release
+  guides, plus contributing, security and changelog documents.
+
+## [0.3.9] - 2026-12-17
+
+### Changed
+
+- Android: the app now uses the five screens of the Penpot design.
+
+## [0.3.8] - 2026-12-17
+
+### Added
+
+- Media: playback commands are sent through the system media session when it
+  is available.
+
+### Fixed
+
+- Media: browser players are detected, and the Accessibility permission is
+  required for synthetic media keys.
+- Media: browser scanning continues when Music errors or is paused.
+- macOS: the media session module is only compiled on macOS.
+
+## [0.3.7] - 2026-12-17
+
+### Fixed
+
+- Media: system media keys are sent, so browser players are controlled too.
+
+## [0.3.6] - 2026-12-17
+
+### Added
+
+- UI: the Stitch design is applied to the Android shell and the macOS menu is
+  tidied.
+
+### Fixed
+
+- Audit findings across core, macOS and Android.
+
+## [0.3.5] - 2026-12-16
+
+### Added
+
+- Media: the Mac's player can be controlled from the phone.
+
+## [0.3.4] - 2026-12-16
+
+### Fixed
+
+- macOS: the pointer is moved by warping it.
+
+## [0.3.3] - 2026-12-16
+
+### Added
+
+- Remote input: platform handlers on both ends.
+
+## [0.3.2] - 2026-12-16
+
+### Added
+
+- Core: media control and remote input plugins, and the app icon in the menu
+  bar.
+- Media: the phone's player can be controlled from the Mac menu.
+
+### Fixed
+
+- Android: active sessions are controllers already.
+
+## [0.3.1] - 2026-12-16
+
+### Changed
+
+- Android: notifications use the CoSync mark.
+
+## [0.3.0] - 2026-12-16
+
+### Added
+
+- Find my phone: the ring can be stopped from both ends.
+
+### Fixed
+
+- Restored the lock handler, and made `tracing-subscriber` optional.
+- macOS: `objc2` is only a dependency on macOS, and the manifest was repaired
+  after the move.
+
+[Unreleased]: https://github.com/AldaniP/cosync/compare/v0.3.9...HEAD
+[0.3.9]: https://github.com/AldaniP/cosync/compare/v0.3.8...v0.3.9
+[0.3.8]: https://github.com/AldaniP/cosync/compare/v0.3.7...v0.3.8
+[0.3.7]: https://github.com/AldaniP/cosync/compare/v0.3.6...v0.3.7
+[0.3.6]: https://github.com/AldaniP/cosync/compare/v0.3.5...v0.3.6
+[0.3.5]: https://github.com/AldaniP/cosync/compare/v0.3.4...v0.3.5
+[0.3.4]: https://github.com/AldaniP/cosync/compare/v0.3.3...v0.3.4
+[0.3.3]: https://github.com/AldaniP/cosync/compare/v0.3.2...v0.3.3
+[0.3.2]: https://github.com/AldaniP/cosync/compare/v0.3.1...v0.3.2
+[0.3.1]: https://github.com/AldaniP/cosync/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/AldaniP/cosync/releases/tag/v0.3.0

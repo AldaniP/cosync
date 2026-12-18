@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/cosync-core",
-    "crates/cosync-daemon",
-    "crates/cosync-macos",
+    "engine/cosync-core",
+    "engine/cosync-daemon",
+    "macos",
 ]
 
 [workspace.package]
@@ -13,10 +13,10 @@ rust-version = "1.85"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/AldaniP/cosync"
 authors = ["CoSync contributors"]
-description = "Cross-network device sync: clipboard, file sharing and notifications"
+description = "Cross-network device sync: clipboard, file sharing, notifications, media control and remote input"
 
 [workspace.dependencies]
-cosync-core = { path = "crates/cosync-core" }
+cosync-core = { path = "engine/cosync-core" }
 
 # Async runtime. Never enable "full": the extra features pull in process/signal/uds
 # support we do not use and inflate the binary and build cache.

@@ -1,150 +1,143 @@
 # CoSync
 
-Cross-network device sync for macOS and Android: **clipboard**, **file
-sharing** and **notifications**, in both directions.
+Cross-network device sync for macOS and Android: **clipboard**, **file and
+text sharing**, **notifications**, **media control** and **remote input**.
 
 ```
-macOS (menu bar)  <---- E2E encrypted session ---->  Android (Kotlin shell)
-                         via LAN TCP  or  WAN relay
+macOS (menu bar)  <----  E2E encrypted session  ---->  Android (Kotlin shell)
+                          via LAN TCP  or  WAN relay
 ```
 
-* **Rust core** (`cosync-core`) - protocol, cryptography, transports, plugins.
-  No GUI dependency, so the same code runs on the desktop, in the headless
-  daemon and inside the Android JNI bridge.
-* **No web view, no Node.js.** The macOS app is a native menu bar process
-  (`tray-icon` + `muda`); the Android app is a thin Kotlin shell around the
-  Rust core.
-* **LAN first, but never LAN only.** When both devices share a network the
-  session runs over a direct TCP connection. When they do not, the same
-  session runs over an MQTT relay, still end-to-end encrypted, with the relay
-  unable to read the traffic.
-* **No server to operate.** The relay is a public broker used for routing
-  only; the topic name is derived from a shared secret and rotates daily.
+CoSync keeps working when the two devices are not on the same network. It
+prefers a direct TCP link on the local network and falls back to a public MQTT
+relay, without ever letting the relay read the traffic.
 
-## Status
+## Features
 
-| Milestone | Scope | State |
+| Feature | Direction | What it does |
 |---|---|---|
-| M0 | Workspace, wire format, protocol specification | done |
-| M1 | Core: crypto handshake, trust store, LAN discovery, CLI | done |
-| M2 | Clipboard plugin + macOS menu bar app | done |
-| M3 | Share plugin (chunked stream + SHA-256) | done |
-| M4 | WAN transport (MQTT relay, LAN to WAN failover) | done |
-| M5 | Android shell (JNI, tile, share sheet) | done |
-| M6 | Notification plugin (mirror + reply) | done |
-| M7 | Packaging, ad-hoc signing, size budget, in-app updates | done |
+| Clipboard | both ways | Plain-text clipboard sync with anti-loop guards |
+| Share | both ways | Files (chunked, SHA-256 verified), text snippets and URLs |
+| Notifications | Android → macOS; Mac → Android | Mirror Android notifications on the Mac; post from the Mac and reply from the phone |
+| Media control | both ways | See what plays on the other device and play/pause/skip |
+| Remote input | phone → Mac | Use the phone as a touchpad and keyboard for the Mac |
+| Battery | phone → Mac | The phone reports its charge every minute |
+| Ping | both ways | Send a visible ping to the other device |
+| Find my phone | Mac → phone | Ring the phone; either side can stop it |
+| Lock | Mac → phone | Lock the phone (it needs device admin); the Mac is only notified |
 
-Everything is implemented, and the release workflow builds the macOS bundle
-and the Android APK for every `v*` tag. Received files are stored in
-`Downloads/cosystem` on both platforms.
+Received files land in `Downloads/cosystem` on both platforms.
 
-See [`PLAN.md`](PLAN.md) for the full design and [`AGENTS.md`](AGENTS.md) for
-the engineering rules this repository follows.
+Platforms: macOS 11+ (menu bar app), Android 8.0+ arm64-v8a (Kotlin shell),
+and a headless `cosync` daemon that runs on macOS and Linux.
 
-## Protocol
+The 0.3.x line implements every feature in the table; the wire protocol is
+version 1. See [`CHANGELOG.md`](CHANGELOG.md) for the release history.
 
-The wire format is specified in [`proto/SPEC.md`](proto/SPEC.md) and pinned by
-golden vectors in `crates/cosync-core/tests/wire_vectors.rs`.
+## How it works
 
-```
- 0        4      5      6        8                8+len
- +--------+-----+-----+--------+-----------------+---------+
- | "CSY1" | ver | type| flags  | len (u32 BE)    | body    |
- +--------+-----+-----+--------+-----------------+---------+
-```
+* **Rust core, no web view.** `cosync-core` holds the protocol,
+  cryptography, transports and plugins. The macOS app is a native menu bar
+  process drawn with AppKit; the Android app is a thin Kotlin shell around the
+  same core compiled as a `cdylib` and called over JNI. There is no Electron,
+  Tauri, Node.js or WebView anywhere.
+* **LAN first, never LAN only.** Peers find each other by UDP broadcast on
+  port `17416` (plus a last-known-address cache), then talk over direct TCP.
+  When the local network is gone, the same session continues over the relay.
+* **End-to-end encrypted.** Every session is mutually authenticated
+  (Ed25519 + X25519) and sealed with ChaCha20-Poly1305. The relay only sees
+  sealed frames on a blinded, hourly-rotating topic.
+* **No server to operate.** The WAN path uses public MQTT brokers for routing
+  only; there is no CoSync backend to deploy or maintain.
+* **Pair once, trust forever.** Devices are verified once with a six-digit
+  code and their keys are pinned. Later connections, on LAN or WAN, are
+  automatic.
 
-Bodies are CBOR maps. Binary values use native CBOR byte strings, never
-Base64.
+The full design is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md); the wire
+format is normative in [`proto/SPEC.md`](proto/SPEC.md).
 
-## Building
+## Getting started
 
-```sh
-make check        # fmt + clippy + test, what CI runs
-make release      # optimised binaries
-make sizes        # binary size, build cache size, free disk
-```
+### Prebuilt releases
 
-The build is deliberately frugal: no debug info, size-optimised dependencies
-and `lto` in release. The CLI binary is well under 1 MB and the whole build
-cache stays below 400 MB.
+Download the latest release from
+[GitHub Releases](https://github.com/AldaniP/cosync/releases):
 
-## Layout
+* **macOS** - `cosync-macos.zip`, unpack it and move `CoSync.app` to
+  `/Applications`. The app is ad-hoc signed, so the first launch may need
+  *right click → Open*.
+* **Android** - `cosync-release.apk` (arm64-v8a, Android 8.0+). Allow
+  installing apps from your file manager when asked.
 
-```
-crates/cosync-core/     protocol, crypto, transport, device, plugin, node
-crates/cosync-daemon/   headless CLI (`cosync`)
-crates/cosync-macos/    native macOS menu bar app
-proto/SPEC.md           normative wire protocol specification
-```
+Pair the two devices with the code shown by either app, then use them.
 
-## A note on the macOS menu bar
-
-`AGENTS.md` suggests `tray-icon` and `muda` for the menu bar. The app uses
-AppKit directly instead (`NSStatusBar` and `NSMenu` through `objc2`).
-
-`tray-icon` pulls in `muda`, which pulls in a whole windowing toolkit, and
-with it the Linux and Windows bindings. That cost about 250 megabytes of build
-cache on a machine that has very little free space, for an application that
-draws one small icon. Drawing the item directly keeps the binary at 740
-kilobytes and the dependency set at three crates.
-
-## Trying it out
+### From source
 
 ```sh
-make demo              # two nodes on the local network
-make wan-demo          # the same two nodes, with the local network switched off
-make share-demo        # a file transfer, with SHA-256 verification
-make pair-demo         # pairing over the relay with a 16 character code
-make management-demo   # received files land in ~/Downloads/cosystem,
-                       # and a forgotten device has to pair again
-make restart-demo      # a relay link recovers when one side restarts
+make fetch      # dependencies for the host only (keeps the cache small)
+make release    # optimised binaries
+make check      # fmt + clippy + tests, exactly what CI runs
 ```
 
-The demos that start nodes on this machine need the menu bar app to be closed
-first, otherwise it joins the same session.
+The Android APK is built in CI, because the SDK and NDK do not fit on a small
+development machine. See [`docs/BUILDING.md`](docs/BUILDING.md) for the full
+instructions, including the macOS bundle and release signing.
 
-`make demo` starts two nodes on one machine, has them find each other, pair,
-and pass a clipboard value across in both directions. The clipboard is a file,
-so the two instances have separate clipboards.
+### Headless
 
-`make wan-demo` pairs the two nodes over the local network first, then
-restarts them with the local network switched off. They find each other
-through a public MQTT broker, and the value still crosses encrypted. The
-broker sees a topic name it cannot link to a device and a payload it cannot
-read.
+```sh
+cargo run -p cosync-daemon -- run --name my-mac
+cargo run -p cosync-daemon -- --help
+```
 
-The apps on top of the same core:
+## Documentation
 
-- macOS: a menu bar app (`cosync-macos`). It lists every device that is
-  connected or was paired before, with a submenu to send the clipboard or a
-  file, or to forget the device.
-- Android: a thin Kotlin shell around the same core (`android/`), with the
-  device list, pairing by code in both directions, and share targets.
+| Document | What it covers |
+|---|---|
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Crates, modules, runtime model, data flows |
+| [`docs/BUILDING.md`](docs/BUILDING.md) | Prerequisites, build targets, packaging, troubleshooting |
+| [`docs/CLI.md`](docs/CLI.md) | The `cosync` command line in full |
+| [`docs/PLATFORMS.md`](docs/PLATFORMS.md) | macOS, Android and headless setup, permissions, updates |
+| [`docs/RELEASING.md`](docs/RELEASING.md) | Versioning, CI release pipeline, signing |
+| [`proto/SPEC.md`](proto/SPEC.md) | Normative wire protocol specification |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to build, test and submit a change |
+| [`SECURITY.md`](SECURITY.md) | Threat model, reporting a vulnerability |
+| [`CHANGELOG.md`](CHANGELOG.md) | Release history |
+| [`AGENTS.md`](AGENTS.md) | Engineering rules for AI coding agents |
+| [`PLAN.md`](PLAN.md) | The original design plan (historical, Indonesian) |
 
-A device is paired once (on the same network, or with a code from anywhere),
-and from then on it is recognised everywhere.
+## Development
 
-## Android signing
+The workspace is deliberately frugal: no debug info, size-optimised
+dependencies and LTO in release. `make sizes` reports the current binary and
+build-cache sizes.
 
-The APK is signed with a release key that is kept outside the repository:
+```sh
+make help       # list every target
+make test       # cargo test --workspace
+make lint       # clippy with -D warnings
+make fmt        # rustfmt
+```
 
-* locally: `~/.cosync/release-signing/cosync-release.keystore` (with the
-  passwords in `keystore.properties` next to it),
-* in CI: the repository secrets `ANDROID_KEYSTORE_BASE64`,
-  `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
+Demos that exercise the real transports live in `scripts/` and are described
+in [`docs/BUILDING.md`](docs/BUILDING.md#demos). They are also the fastest way
+to see LAN discovery, relay failover, file sharing and remote pairing in
+action.
 
-The key has to stay the same, otherwise Android refuses to install an update
-over the installed app and it has to be uninstalled first. **Back it up.**
-Losing it means every installed copy has to be removed before a new one can
-be installed.
+## Security
 
-A local build without the key falls back to the debug key, which is fine for
-testing but cannot replace an installed APK.
+CoSync treats every byte from a socket as untrusted: no unwrap on network
+paths, bounded frame sizes before allocation, pinned peer keys, and a
+per-direction nonce counter that never repeats.
+
+If you find a vulnerability, please follow [`SECURITY.md`](SECURITY.md)
+instead of opening a public issue.
 
 ## Licence
 
 `MIT OR Apache-2.0`.
 
 This is an independent implementation. It was written clean-room: no code,
-asset or text from KDE Connect is present in this repository. See
-[`AGENTS.md`](AGENTS.md) section 1.
+asset or text from KDE Connect is present in this repository. The
+`_analysis/` directory holds GPL-licensed research material; it is never
+committed or shipped.

@@ -1,5 +1,13 @@
 # CoSync — Sinkronisasi Perangkat Lintas Jaringan (Rust)
 
+> **Catatan historis.** Dokumen ini adalah rencana desain awal dan disimpan
+> sebagai arsip. Dokumentasi terkini ada di [`README.md`](README.md),
+> [`docs/`](docs/README.md) dan [`proto/SPEC.md`](proto/SPEC.md). Beberapa
+> detail berubah saat implementasi: topik relay kini
+> `HMAC-SHA256(K_pair, "cosync-v1/wan-box" || device_id || hour)` (berganti
+> tiap jam), kode pairing 16 karakter Base32, chunk file 32 KiB, folder
+> unduhan `Downloads/cosystem`, dan UI macOS memakai AppKit langsung.
+
 > Aplikasi desktop (macOS) + mobile (Android) berbasis Rust untuk sinkronisasi
 > clipboard, share file/URL/teks, dan notifikasi.
 >
@@ -7,7 +15,7 @@
 > koneksi TCP direct (cepat, tanpa pihak ketiga); saat tidak → tetap jalan lewat
 > jalur WAN terenkripsi E2E. Tidak ada server milik sendiri yang harus dioperasikan.
 
-- **Status:** Rencana (siap diimplementasikan)
+- **Status:** Historis (rencana awal; implementasi saat ini mengikuti `proto/SPEC.md`)
 - **Workspace:** `/Users/mac/Documents/Project/cosystem`
 - **Lisensi proyek:** MIT / Apache-2.0 (clean-room, bukan turunan GPL KDE Connect)
 

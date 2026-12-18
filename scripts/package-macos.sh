@@ -20,7 +20,7 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 
 cp "${RELEASE_BIN}" "${MACOS_DIR}/cosync-macos"
 chmod +x "${MACOS_DIR}/cosync-macos"
-cp "${ROOT_DIR}/crates/cosync-macos/Info.plist" "${CONTENTS_DIR}/Info.plist"
+cp "${ROOT_DIR}/macos/Info.plist" "${CONTENTS_DIR}/Info.plist"
 
 # The version in the plist follows the workspace version, so the bundle, the
 # binary and the update check all name the same release.
@@ -32,8 +32,8 @@ fi
 
 # The icon. Info.plist names it (CFBundleIconFile = AppIcon), so the bundle is
 # incomplete without it.
-if [ -f "${ROOT_DIR}/crates/cosync-macos/Resources/AppIcon.icns" ]; then
-    cp "${ROOT_DIR}/crates/cosync-macos/Resources/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
+if [ -f "${ROOT_DIR}/macos/Resources/AppIcon.icns" ]; then
+    cp "${ROOT_DIR}/macos/Resources/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
 else
     echo "! AppIcon.icns is missing, run scripts/make-icons.py"
 fi
@@ -41,7 +41,7 @@ fi
 echo "==> Applying ad-hoc codesign..."
 if command -v codesign >/dev/null 2>&1; then
     codesign --force --deep --sign - \
-        --entitlements "${ROOT_DIR}/crates/cosync-macos/entitlements.plist" \
+        --entitlements "${ROOT_DIR}/macos/entitlements.plist" \
         "${APP_DIR}"
     echo "✓ Ad-hoc codesign successful"
     codesign -dv "${APP_DIR}" 2>&1 | grep -E "Signature|Identifier|Format" || true

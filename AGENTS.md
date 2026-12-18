@@ -2,7 +2,7 @@
 
 Dokumen ini adalah sumber kebenaran (*single source of truth*) bagi semua AI coding agent (Claude Code, Antigravity, Cursor, Codex, GitHub Copilot, dll.) yang bekerja di repositori `/Users/mac/Documents/Project/cosystem`.
 
-Baca dokumen ini dan `PLAN.md` sebelum menulis kode, menambah dependensi, atau membuat perubahan arsitektur.
+Baca dokumen ini, `proto/SPEC.md` (spesifikasi protokol yang normatif) dan `docs/` sebelum menulis kode, menambah dependensi, atau membuat perubahan arsitektur. `PLAN.md` menyimpan rencana desain awal dan bersifat historis.
 
 ---
 
@@ -13,16 +13,20 @@ Baca dokumen ini dan `PLAN.md` sebelum menulis kode, menambah dependensi, atau m
 2. **Berbagi File, URL, dan Teks** (`cosync.share.*`)
 3. **Mirroring & Balas Notifikasi** (`cosync.notification.*`)
 
+Plugin lain yang sudah ada: kontrol media (`cosync.media.*`), remote input
+(`cosync.remoteinput`), baterai (`cosync.battery`), ping (`cosync.ping`),
+find my phone (`cosync.findmyphone.request`) dan lock (`cosync.lock`).
+
 ### Prinsip Utama Arsitektur:
 - **Bahasa Utama:** **Rust** (Edition 2021, async runtime `tokio`).
 - **Transport-Ladder (Otomatis Prefer LAN):**
-  1. Jika peer terdeteksi di jaringan lokal (UDP broadcast `:17416` / mDNS / Last-Known IP cache) → gunakan **koneksi TCP langsung** (`base_cost = 0`).
-  2. Jika tidak berada di jaringan lokal (atau Wi-Fi terputus) → otomatis *failover* ke **jalur WAN E2E** melalui broker MQTT publik (`TLS :8883`) dengan *Derived Blinded Mailbox* (`HMAC(K_pair, "wan-box" || date_epoch)`), tanpa memerlukan server milik sendiri.
+  1. Jika peer terdeteksi di jaringan lokal (UDP broadcast `:17416` / Last-Known IP cache) → gunakan **koneksi TCP langsung** (`base_cost = 0`).
+  2. Jika tidak berada di jaringan lokal (atau Wi-Fi terputus) → otomatis *failover* ke **jalur WAN E2E** melalui broker MQTT publik (`TLS :8883`) dengan *Derived Blinded Mailbox* (`HMAC-SHA256(K_pair, "cosync-v1/wan-box" || device_id || hour)`, topik berganti setiap jam), tanpa memerlukan server milik sendiri.
 - **Ultra-Ringan (Tanpa Tauri / Tanpa WebView / Tanpa Node.js):**
   - **Core (`cosync-core`):** Pure Rust library yang UI-agnostic.
   - **CLI/Daemon (`cosync-daemon`):** Binary headless untuk CLI/server.
-  - **macOS (`cosync-macos`):** Native Menu Bar Daemon murni di Rust (`tray-icon` + `muda` + `tao` + `rfd` + `objc2`). **Jangan** menambahkan Tauri, Electron, atau frontend web (`node_modules`).
-  - **Android (`android/`):** Thin Kotlin Shell (`ForegroundService`, `NotificationListenerService`, `TileService`, `Share Intent`) yang memanggil `libcosync_core.so` (`cdylib`) melalui **JNI**.
+  - **macOS (`cosync-macos`):** Native Menu Bar Daemon murni di Rust, digambar langsung dengan AppKit via `objc2` (`NSStatusBar` + `NSMenu`). **Jangan** menambahkan `tray-icon`/`muda` (menarik toolkit windowing besar), Tauri, Electron, atau frontend web (`node_modules`).
+  - **Android (`android/`):** Thin Kotlin Shell (`ForegroundService`, `NotificationListenerService`, `TileService`, `Share Intent`, `DeviceAdmin`, updater in-app) yang memanggil `libcosync_core.so` (`cdylib`) melalui **JNI**.
 - **Lisensi & Kepatuhan Clean-Room:**
   - Lisensi proyek: **MIT OR Apache-2.0**.
   - Folder `_analysis/` berisi artefak riset KDE Connect (berlisensi GPL). **DILARANG KERAS** menyalin kode C++/Java/Kotlin dari `_analysis/` ke dalam kode sumber CoSync, dan **jangan pernah** melakukan `git add` pada `_analysis/`.
@@ -31,8 +35,8 @@ Baca dokumen ini dan `PLAN.md` sebelum menulis kode, menambah dependensi, atau m
 
 ## 2. Batasan Kritis Lingkungan (Critical Constraints)
 
-> ⚠️ **PERHATIAN UTAMA — BATASAN DISK (Sisa Ruang Bebas Sangat Ketat ~1.9 – 2.8 GiB):**
-> Mesin pengembangan ini adalah macOS 13.7.8 (`x86_64`) dengan sisa ruang disk yang sangat ketat (hanya tersisa ~1.9 – 2.8 GiB dari total 113 GiB). Setiap AI agent **WAJIB** mematuhi aturan anggaran disk berikut agar tidak memicu kehabisan ruang disk (*disk full*):
+> ⚠️ **PERHATIAN UTAMA — BATASAN DISK (Sisa Ruang Bebas Sangat Ketat):**
+> Mesin pengembangan ini adalah macOS 13.7.8 (`x86_64`) dengan sisa ruang disk yang sangat ketat (hanya beberapa GiB dari total 113 GiB; cek kondisi terkini dengan `make sizes`). Setiap AI agent **WAJIB** mematuhi aturan anggaran disk berikut agar tidak memicu kehabisan ruang disk (*disk full*):
 
 ### 2.1 Anggaran Ruang Disk (Disk Budget)
 - **`target/` (Debug Build):** **≤ 400 MB** (wajib non-incremental).
@@ -88,24 +92,33 @@ Baca dokumen ini dan `PLAN.md` sebelum menulis kode, menambah dependensi, atau m
 ```text
 cosystem/
 ├── AGENTS.md                     # Panduan untuk AI Agents (file ini)
-├── PLAN.md                       # Spesifikasi arsitektur, protokol, & milestone lengkap
+├── PLAN.md                       # Rencana desain awal (historis)
+├── README.md                     # Ikhtisar proyek & quick start
+├── CHANGELOG.md                  # Riwayat rilis
+├── CONTRIBUTING.md               # Alur kontribusi
+├── SECURITY.md                   # Threat model & pelaporan kerentanan
 ├── Cargo.toml                    # Root Cargo workspace
-├── crates/
+├── docs/                         # Arsitektur, build, CLI, platform, rilis
+├── engine/
 │   ├── cosync-core/              # Pure Rust library (UI-agnostic)
 │   │   ├── src/
 │   │   │   ├── lib.rs
-│   │   │   ├── protocol/         # Frame codec ("CSY1"), CBOR map, PacketType, STREAM chunking
-│   │   │   ├── crypto/           # Ed25519 + X25519 identity, HELLO handshake, ChaCha20-Poly1305, SAS 6-digit
-│   │   │   ├── transport/        # Transport trait, LAN (UDP broadcast + TCP), WAN (MQTT E2E), LinkSelector
+│   │   │   ├── node.rs           # Actor node: loop utama, link, event
+│   │   │   ├── pairing.rs        # Pairing rendezvous berbasis kode
+│   │   │   ├── protocol/         # Frame codec ("CSY1"), CBOR map, PacketType
+│   │   │   ├── crypto/           # Ed25519 + X25519 identity, handshake, AEAD, SAS
+│   │   │   ├── transport/        # LinkSelector, LAN (UDP + TCP), WAN (MQTT E2E)
 │   │   │   ├── device/           # Device state, PairState, TrustStore (pinning)
-│   │   │   ├── plugin/           # Plugin trait & implementasi: clipboard, share, notification
-│   │   │   ├── store/            # Penyimpanan konfigurasi & pinned keys (mode 0600)
+│   │   │   ├── plugin/           # Plugin trait & 9 plugin fitur
+│   │   │   ├── store/            # Konfigurasi & pinned keys (mode 0600)
 │   │   │   └── ffi/              # JNI bindings untuk Android (feature-gated)
-│   │   └── tests/                # Integration test 2 instance (in-memory & localhost TCP)
-│   ├── cosync-daemon/            # CLI headless & background daemon (`cosync`)
-│   └── cosync-macos/             # macOS Menu Bar app (`tray-icon`, `muda`, `objc2-*`, `rfd`)
-├── android/                      # Thin Kotlin shell (Service, Tile, NotificationListener) + Gradle
-├── proto/                        # Dokumentasi spesifikasi protokol & vektor uji
+│   │   └── tests/               # Handshake, LAN TCP, golden wire vectors
+│   └── cosync-daemon/            # CLI headless & background daemon (`cosync`)
+├── android/                      # Thin Kotlin shell + Gradle (README di dalam)
+├── macos/                        # macOS Menu Bar app (AppKit via objc2)
+├── windows/                      # Placeholder untuk front end Windows
+├── ios/                          # Placeholder untuk front end iOS
+├── proto/                        # Spesifikasi protokol & vektor uji (SPEC.md, README.md)
 └── _analysis/                    # [JANGAN DI-COMMIT] Referensi analisis clean-room
 ```
 
@@ -132,20 +145,21 @@ cosystem/
 ### 4.3 Transport & Transfer File (`cosync-core::transport`)
 - **Prioritas Link (`LinkSelector`):**
   - `cost(link) = base_cost(scope) + rtt_ms / 20 + staleness_penalty` (`Local = 0`, `Internet = 500`).
-  - **Adaptive Standby:** Saat link LAN sehat, link WAN masuk ke mode *dormant/standby* (keepalive panjang atau on-demand saat LAN putus) untuk menghemat baterai Android.
+  - **Prefer LAN:** `LinkSelector` memilih LAN selama link sehat (`base_cost` lebih rendah); link WAN tetap hidup sebagai cadangan sehingga failover tidak perlu menunggu koneksi baru.
 - **Transfer File (`STREAM` `0x08`):**
-  - Gunakan *chunked inline streaming* (≤ 64 KiB di LAN, ≤ 16 KiB di WAN) dengan sliding-window `ACK` di atas koneksi aktif, sehingga tidak gagal karena firewall dan tetap bekerja di jalur WAN.
-  - Berikan prioritas antrean lebih tinggi untuk frame `DATA` (clipboard/notifikasi) dan `PING` di sela-sela pengiriman chunk `STREAM` agar tidak terjadi *Head-of-Line blocking*.
+  - Gunakan *chunked inline streaming* (`DEFAULT_CHUNK_SIZE = 32 KiB`) dengan sliding-window `ACK` (`WINDOW_SIZE = 8`) di atas koneksi aktif, sehingga tidak gagal karena firewall dan tetap bekerja di jalur WAN.
+  - Verifikasi SHA-256 atas seluruh file sebelum file dipindahkan dari lokasi sementara ke folder unduhan.
+  - Jaga agar frame `DATA` (clipboard/notifikasi) dan `PING` tidak tertahan di belakang chunk `STREAM` yang besar (hindari *Head-of-Line blocking*).
 
 ### 4.4 Integrasi Platform
 - **macOS (`cosync-macos`):**
   - Jalankan dengan `ActivationPolicy::Accessory` (hanya muncul di Menu Bar, tidak memenuhi Dock).
-  - Clipboard menggunakan `NSPasteboard::generalPasteboard().changeCount()` (polling ringan tiap ~400 ms + anti-loop hash TTL 2 detik).
+  - Clipboard menggunakan `NSPasteboard::generalPasteboard().changeCount()` (polling ringan tiap ~400 ms); anti-loop di core berbasis hash nilai terakhir yang dikirim/diterima, bukan jendela waktu.
   - Notifikasi menggunakan `UNUserNotificationCenter` dengan fallback otomatis ke `osascript` jika binary dijalankan tanpa bundle `.app` yang di-sign.
 - **Android (`android/`):**
   - Terima clipboard di background via `ClipboardManager.setPrimaryClip`.
   - Kirim clipboard dari Android ke macOS via **Quick Settings `TileService`**, **Share Target (`ACTION_SEND`)**, dan **saat window mendapat fokus** (hindari memaksa user mengganti keyboard/IME utama).
-  - Simpan file masuk ke `Downloads/CoSync/` via `MediaStore.Downloads` (tanpa meminta izin tulis penuh atau dialog SAF yang rumit).
+  - Simpan file masuk ke `Downloads/cosystem/` via `MediaStore.Downloads` (tanpa meminta izin tulis penuh atau dialog SAF yang rumit).
 
 ---
 
@@ -172,3 +186,6 @@ cosystem/
    - **M5:** Android app (Kotlin shell + JNI + Clipboard/Share).
    - **M6:** Plugin Notification (Android `NotificationListenerService` + Reply `RemoteInput` ↔ macOS).
    - **M7:** Packaging, code signing ad-hoc, & optimasi ukuran binary.
+   Milestone di atas adalah rencana awal. Fitur sesudahnya (media, remote
+   input, lock, battery, ping, find my phone, updater) tercatat di
+   `CHANGELOG.md`, dan spesifikasi protokolnya di `proto/SPEC.md`.

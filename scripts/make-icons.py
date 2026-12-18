@@ -10,7 +10,7 @@ reads as "the same thing on both devices" and stays legible at 16 px.
 
 Outputs (all committed, so a build does not need Python or Pillow):
 
-  crates/cosync-macos/Resources/AppIcon.icns
+  macos/Resources/AppIcon.icns
   android/app/src/main/res/mipmap-*/ic_launcher.png
   android/app/src/main/res/mipmap-*/ic_launcher_round.png
   android/app/src/main/res/mipmap-*/ic_launcher_foreground.png
@@ -240,7 +240,7 @@ def save(image: Image.Image, path: Path) -> None:
 
 def main() -> int:
     print("== macOS ==")
-    resources = ROOT / "crates/cosync-macos/Resources"
+    resources = ROOT / "macos/Resources"
     master = render_full(1024, "square")
 
     iconset = Path(tempfile.mkdtemp()) / "AppIcon.iconset"
