@@ -23,19 +23,18 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.abs
 
 /**
  * Main Activity showing CoSync status, device identity, manual controls, and auto-updater.
  */
 class MainActivity : AppCompatActivity() {
-
     companion object {
         /** Set when a lock request needs the device administrator policy. */
         const val EXTRA_ENABLE_ADMIN = "enable_admin"
@@ -125,12 +124,13 @@ class MainActivity : AppCompatActivity() {
         }
 
     /** Keeps the status block in step with the service while the screen is visible. */
-    private val refreshStatus = object : Runnable {
-        override fun run() {
-            showStatus()
-            uiHandler.postDelayed(this, 1000)
+    private val refreshStatus =
+        object : Runnable {
+            override fun run() {
+                showStatus()
+                uiHandler.postDelayed(this, 1000)
+            }
         }
-    }
 
     override fun onDestroy() {
         super.onDestroy()
@@ -221,15 +221,17 @@ class MainActivity : AppCompatActivity() {
 
             CoSyncService.startPairing(this, code)
 
-            val shown = TextView(this).apply {
-                text = code
-                textSize = 22f
-                setPadding(0, 30, 0, 30)
-                setTextIsSelectable(true)
-                gravity = android.view.Gravity.CENTER
-            }
+            val shown =
+                TextView(this).apply {
+                    text = code
+                    textSize = 22f
+                    setPadding(0, 30, 0, 30)
+                    setTextIsSelectable(true)
+                    gravity = android.view.Gravity.CENTER
+                }
 
-            AlertDialog.Builder(this)
+            AlertDialog
+                .Builder(this)
                 .setTitle("Pairing code")
                 .setMessage("Type this code on the other device.")
                 .setView(shown)
@@ -239,18 +241,19 @@ class MainActivity : AppCompatActivity() {
 
         // This device types the code the other one shows.
         btnPairCode.setOnClickListener {
-            val input = EditText(this).apply {
-                hint = "abcd-efgh-ijkl-mnop"
-                inputType = android.text.InputType.TYPE_CLASS_TEXT
-            }
+            val input =
+                EditText(this).apply {
+                    hint = "abcd-efgh-ijkl-mnop"
+                    inputType = android.text.InputType.TYPE_CLASS_TEXT
+                }
 
-            AlertDialog.Builder(this)
+            AlertDialog
+                .Builder(this)
                 .setTitle("Pair with code")
                 .setMessage(
                     "Type the code shown on the other device.\n\n" +
-                        "The two devices do not have to be on the same network."
-                )
-                .setView(input)
+                        "The two devices do not have to be on the same network.",
+                ).setView(input)
                 .setPositiveButton("Start") { _, _ ->
                     val code = input.text.toString().trim()
                     if (code.isEmpty()) {
@@ -258,8 +261,7 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         CoSyncService.startPairing(this, code)
                     }
-                }
-                .setNegativeButton("Cancel", null)
+                }.setNegativeButton("Cancel", null)
                 .show()
         }
 
@@ -274,6 +276,7 @@ class MainActivity : AppCompatActivity() {
                     touchMoved = 0f
                     true
                 }
+
                 MotionEvent.ACTION_MOVE -> {
                     if (event.pointerCount >= 2) {
                         val average = averageY(event)
@@ -294,13 +297,17 @@ class MainActivity : AppCompatActivity() {
                     }
                     true
                 }
+
                 MotionEvent.ACTION_UP -> {
                     if (touchMoved < 12f && event.eventTime - touchDownAt < 300) {
                         CoSyncNative.nativeSendInputClick(0)
                     }
                     true
                 }
-                else -> false
+
+                else -> {
+                    false
+                }
             }
         }
 
@@ -344,46 +351,45 @@ class MainActivity : AppCompatActivity() {
                 progressUpdate.visibility = View.GONE
                 btnCheckUpdates.isEnabled = true
 
-                result.onSuccess { info ->
-                    if (isFinishing || isDestroyed) return@onSuccess
-                    if (info.isNewer) {
-                        txtUpdateStatus.text = "Update available: v${info.version}"
-                        AlertDialog.Builder(this@MainActivity)
-                            .setTitle("Update Available: v${info.version}")
-                            .setMessage(
-                                "A new version of CoSync is available.\n\n" +
+                result
+                    .onSuccess { info ->
+                        if (isFinishing || isDestroyed) return@onSuccess
+                        if (info.isNewer) {
+                            txtUpdateStatus.text = "Update available: v${info.version}"
+                            AlertDialog
+                                .Builder(this@MainActivity)
+                                .setTitle("Update Available: v${info.version}")
+                                .setMessage(
+                                    "A new version of CoSync is available.\n\n" +
                                         (info.releaseNotes ?: "Bug fixes and improvements.") +
-                                        "\n\nWould you like to download and install it now?"
-                            )
-                            .setPositiveButton("Download & Install") { _, _ ->
-                                startUpdateDownload(info, btnCheckUpdates, progressUpdate, txtUpdateStatus)
-                            }
-                            .setNegativeButton("Later", null)
-                            .show()
-                    } else {
-                        txtUpdateStatus.text = "CoSync is up to date (v$currentVer)"
-                        Toast.makeText(this@MainActivity, "You have the latest version", Toast.LENGTH_SHORT).show()
-                    }
-                }.onFailure { err ->
-                    if (isFinishing || isDestroyed) return@onFailure
-                    val errorMsg = err.message ?: "Unknown error"
-                    txtUpdateStatus.text = "Update check failed"
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("Update check failed")
-                        .setMessage(
-                            "$errorMsg\n\n" +
-                                "A private repository needs a GitHub token: long-press the version " +
-                                "number below to add one.\n\n" +
-                                "You can also download the APK from the release page."
-                        )
-                        .setPositiveButton("Open release page") { _, _ ->
-                            startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(UpdateManager.RELEASES_PAGE))
-                            )
+                                        "\n\nWould you like to download and install it now?",
+                                ).setPositiveButton("Download & Install") { _, _ ->
+                                    startUpdateDownload(info, btnCheckUpdates, progressUpdate, txtUpdateStatus)
+                                }.setNegativeButton("Later", null)
+                                .show()
+                        } else {
+                            txtUpdateStatus.text = "CoSync is up to date (v$currentVer)"
+                            Toast.makeText(this@MainActivity, "You have the latest version", Toast.LENGTH_SHORT).show()
                         }
-                        .setNegativeButton("Close", null)
-                        .show()
-                }
+                    }.onFailure { err ->
+                        if (isFinishing || isDestroyed) return@onFailure
+                        val errorMsg = err.message ?: "Unknown error"
+                        txtUpdateStatus.text = "Update check failed"
+                        AlertDialog
+                            .Builder(this@MainActivity)
+                            .setTitle("Update check failed")
+                            .setMessage(
+                                "$errorMsg\n\n" +
+                                    "A private repository needs a GitHub token: long-press the version " +
+                                    "number below to add one.\n\n" +
+                                    "You can also download the APK from the release page.",
+                            ).setPositiveButton("Open release page") { _, _ ->
+                                startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(UpdateManager.RELEASES_PAGE)),
+                                )
+                            }.setNegativeButton("Close", null)
+                            .show()
+                    }
             }
         }
 
@@ -403,12 +409,33 @@ class MainActivity : AppCompatActivity() {
         devicesScreen = findViewById(R.id.screenDevices)
 
         // Tabs: one screen is visible at a time.
-        screens = listOf(
-            Screen(findViewById(R.id.screenHome), findViewById(R.id.navHome), findViewById(R.id.navBarHome), findViewById(R.id.navLabelHome)),
-            Screen(findViewById(R.id.screenShare), findViewById(R.id.navShare), findViewById(R.id.navBarShare), findViewById(R.id.navLabelShare)),
-            Screen(findViewById(R.id.screenRemote), findViewById(R.id.navRemote), findViewById(R.id.navBarRemote), findViewById(R.id.navLabelRemote)),
-            Screen(findViewById(R.id.screenNotif), findViewById(R.id.navNotif), findViewById(R.id.navBarNotif), findViewById(R.id.navLabelNotif))
-        )
+        screens =
+            listOf(
+                Screen(
+                    findViewById(R.id.screenHome),
+                    findViewById(R.id.navHome),
+                    findViewById(R.id.navBarHome),
+                    findViewById(R.id.navLabelHome),
+                ),
+                Screen(
+                    findViewById(R.id.screenShare),
+                    findViewById(R.id.navShare),
+                    findViewById(R.id.navBarShare),
+                    findViewById(R.id.navLabelShare),
+                ),
+                Screen(
+                    findViewById(R.id.screenRemote),
+                    findViewById(R.id.navRemote),
+                    findViewById(R.id.navBarRemote),
+                    findViewById(R.id.navLabelRemote),
+                ),
+                Screen(
+                    findViewById(R.id.screenNotif),
+                    findViewById(R.id.navNotif),
+                    findViewById(R.id.navBarNotif),
+                    findViewById(R.id.navLabelNotif),
+                ),
+            )
         screens.forEachIndexed { index, screen ->
             screen.nav.setOnClickListener { showScreen(index) }
         }
@@ -479,7 +506,11 @@ class MainActivity : AppCompatActivity() {
     /** Sends the phone clipboard to every connected device. */
     private fun sendClipboard() {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val text = clipboard.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+        val text =
+            clipboard.primaryClip
+                ?.getItemAt(0)
+                ?.coerceToText(this)
+                ?.toString()
         if (!text.isNullOrEmpty()) {
             CoSyncService.sendClipboard(this, text)
             Toast.makeText(this, "Clipboard sent!", Toast.LENGTH_SHORT).show()
@@ -506,13 +537,14 @@ class MainActivity : AppCompatActivity() {
         intent.removeExtra(EXTRA_ENABLE_ADMIN)
 
         val admin = android.content.ComponentName(this, CoSyncDeviceAdmin::class.java)
-        val request = Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-            putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
-            putExtra(
-                android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                "This lets a paired Mac lock this phone's screen."
-            )
-        }
+        val request =
+            Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
+                putExtra(
+                    android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                    "This lets a paired Mac lock this phone's screen.",
+                )
+            }
         startActivity(request)
     }
 
@@ -537,7 +569,11 @@ class MainActivity : AppCompatActivity() {
         intent.removeExtra(EXTRA_SEND_CLIPBOARD_ONCE)
 
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val text = clipboard.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+        val text =
+            clipboard.primaryClip
+                ?.getItemAt(0)
+                ?.coerceToText(this)
+                ?.toString()
         if (text.isNullOrEmpty()) {
             Toast.makeText(this, "Clipboard is empty", Toast.LENGTH_SHORT).show()
         } else {
@@ -567,28 +603,34 @@ class MainActivity : AppCompatActivity() {
         connStatusView?.text =
             if (connected.isEmpty()) "Tidak terhubung" else "Terhubung · ${connected.size}"
         heroNameView?.text = primary?.name ?: "Belum ada perangkat"
-        heroMetaView?.text = when {
-            primary == null -> "Pairing lewat layar Perangkat"
-            primary.connected -> "Terhubung · ${primary.type}"
-            else -> "Tidak terhubung · ${primary.type}"
-        }
+        heroMetaView?.text =
+            when {
+                primary == null -> "Pairing lewat layar Perangkat"
+                primary.connected -> "Terhubung · ${primary.type}"
+                else -> "Tidak terhubung · ${primary.type}"
+            }
         shareTargetView?.text = "Tujuan: ${primary?.name ?: "-"}"
         remoteTargetView?.text = primary?.name ?: "-"
         macStateView?.text =
             if (connected.isEmpty()) "Tidak terhubung" else "${connected.size} terhubung"
 
-        val battery = (getSystemService(Context.BATTERY_SERVICE) as BatteryManager)
-            .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val battery =
+            (getSystemService(Context.BATTERY_SERVICE) as BatteryManager)
+                .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         phoneBatteryView?.text = "$battery%"
 
         // The clipboard of the phone, shown in both wells. Reading it is
         // allowed while the activity is focused.
-        val clipboardText = try {
-            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
-        } catch (e: Exception) {
-            null
-        }
+        val clipboardText =
+            try {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.primaryClip
+                    ?.getItemAt(0)
+                    ?.coerceToText(this)
+                    ?.toString()
+            } catch (e: Exception) {
+                null
+            }
         val clipLabel = if (clipboardText.isNullOrEmpty()) "(clipboard kosong)" else clipboardText
         if (clipboardWellView?.text != clipLabel) clipboardWellView?.text = clipLabel
         if (clipboardShareView?.text != clipLabel) clipboardShareView?.text = clipLabel
@@ -606,20 +648,21 @@ class MainActivity : AppCompatActivity() {
         if (deviceId.isNotEmpty() && deviceIdView?.text != deviceId) {
             deviceIdView?.text = deviceId
         }
-        statusView?.text = buildString {
-            append(state.text)
-            if (state.peers.isNotEmpty()) {
-                append("\n\n")
-                for ((id, name) in state.peers) {
-                    append("- ")
-                    append(name)
-                    append("  (")
-                    append(id.take(8))
-                    append(")")
-                    append('\n')
+        statusView?.text =
+            buildString {
+                append(state.text)
+                if (state.peers.isNotEmpty()) {
+                    append("\n\n")
+                    for ((id, name) in state.peers) {
+                        append("- ")
+                        append(name)
+                        append("  (")
+                        append(id.take(8))
+                        append(")")
+                        append('\n')
+                    }
                 }
             }
-        }
 
         renderDevices(state.devices)
 
@@ -643,39 +686,37 @@ class MainActivity : AppCompatActivity() {
             val codePairing = state.codePairing
             pairingDialogSignature = signature
 
-            pairingDialog = AlertDialog.Builder(this)
-                .setTitle("Pairing request")
-                .setMessage(
-                    if (codePairing) {
-                        "Pair with $device?\n\nCode: $code\n\n" +
-                            "Check that the same code is shown on the other device."
-                    } else {
-                        "A device wants to pair:\n\n$device\n\n" +
-                            "Code: $code\n\n" +
-                            "Check that the same code is shown on the other device."
-                    }
-                )
-                .setPositiveButton("Accept") { _, _ ->
-                    if (codePairing) {
-                        CoSyncService.confirmCodePairing(this, true)
-                    } else {
-                        CoSyncService.confirmPairing(this, device)
-                    }
-                    CoSyncStatus.pairingResolved()
-                }
-                .setNegativeButton("Reject") { _, _ ->
-                    if (codePairing) {
-                        CoSyncService.confirmCodePairing(this, false)
-                    } else {
-                        CoSyncService.rejectPairing(this, device)
-                    }
-                    CoSyncStatus.pairingResolved()
-                }
-                .setOnDismissListener {
-                    pairingDialog = null
-                    pairingDialogSignature = null
-                }
-                .show()
+            pairingDialog =
+                AlertDialog
+                    .Builder(this)
+                    .setTitle("Pairing request")
+                    .setMessage(
+                        if (codePairing) {
+                            "Pair with $device?\n\nCode: $code\n\n" +
+                                "Check that the same code is shown on the other device."
+                        } else {
+                            "A device wants to pair:\n\n$device\n\n" +
+                                "Code: $code\n\n" +
+                                "Check that the same code is shown on the other device."
+                        },
+                    ).setPositiveButton("Accept") { _, _ ->
+                        if (codePairing) {
+                            CoSyncService.confirmCodePairing(this, true)
+                        } else {
+                            CoSyncService.confirmPairing(this, device)
+                        }
+                        CoSyncStatus.pairingResolved()
+                    }.setNegativeButton("Reject") { _, _ ->
+                        if (codePairing) {
+                            CoSyncService.confirmCodePairing(this, false)
+                        } else {
+                            CoSyncService.rejectPairing(this, device)
+                        }
+                        CoSyncStatus.pairingResolved()
+                    }.setOnDismissListener {
+                        pairingDialog = null
+                        pairingDialogSignature = null
+                    }.show()
         }
     }
 
@@ -697,9 +738,10 @@ class MainActivity : AppCompatActivity() {
     private fun renderDevices(devices: List<DeviceRow>) {
         val container = deviceList ?: return
 
-        val signature = devices.joinToString(";") {
-            "${it.deviceId}:${it.name}:${it.connected}:${it.paired}"
-        }
+        val signature =
+            devices.joinToString(";") {
+                "${it.deviceId}:${it.name}:${it.connected}:${it.paired}"
+            }
         if (signature == lastDeviceSignature) {
             return
         }
@@ -708,12 +750,13 @@ class MainActivity : AppCompatActivity() {
         container.removeAllViews()
 
         if (devices.isEmpty()) {
-            val empty = TextView(this).apply {
-                text = "No devices yet. Pair one below."
-                setTextColor(android.graphics.Color.parseColor("#667069"))
-                textSize = 13f
-                setPadding(0, 8, 0, 8)
-            }
+            val empty =
+                TextView(this).apply {
+                    text = "No devices yet. Pair one below."
+                    setTextColor(android.graphics.Color.parseColor("#667069"))
+                    textSize = 13f
+                    setPadding(0, 8, 0, 8)
+                }
             container.addView(empty)
             return
         }
@@ -722,11 +765,12 @@ class MainActivity : AppCompatActivity() {
             val row = layoutInflater.inflate(R.layout.item_device, container, false)
 
             row.findViewById<TextView>(R.id.deviceName).text = device.name
-            row.findViewById<TextView>(R.id.deviceState).text = when {
-                device.connected -> "connected"
-                device.paired -> "offline"
-                else -> "unpaired"
-            }
+            row.findViewById<TextView>(R.id.deviceState).text =
+                when {
+                    device.connected -> "connected"
+                    device.paired -> "offline"
+                    else -> "unpaired"
+                }
 
             val send = row.findViewById<Button>(R.id.btnSendFile)
             send.isEnabled = device.connected
@@ -744,16 +788,15 @@ class MainActivity : AppCompatActivity() {
             }
 
             row.findViewById<Button>(R.id.btnForget).setOnClickListener {
-                AlertDialog.Builder(this)
+                AlertDialog
+                    .Builder(this)
                     .setTitle("Forget ${device.name}?")
                     .setMessage(
                         "The device is removed and disconnected.\n\n" +
-                            "It has to be paired again before it can reconnect."
-                    )
-                    .setPositiveButton("Forget") { _, _ ->
+                            "It has to be paired again before it can reconnect.",
+                    ).setPositiveButton("Forget") { _, _ ->
                         CoSyncService.forgetDevice(this, device.deviceId)
-                    }
-                    .setNegativeButton("Cancel", null)
+                    }.setNegativeButton("Cancel", null)
                     .show()
             }
 
@@ -770,11 +813,12 @@ class MainActivity : AppCompatActivity() {
             // The name comes from the document provider, so it may contain
             // path separators or `..`: only its last component is kept.
             val name = File(displayName(uri)).name
-            val safeName = if (name.isEmpty() || name == "." || name == "..") {
-                "shared_file"
-            } else {
-                name
-            }
+            val safeName =
+                if (name.isEmpty() || name == "." || name == "..") {
+                    "shared_file"
+                } else {
+                    name
+                }
             val destination = File(cacheDir, safeName)
 
             contentResolver.openInputStream(uri)?.use { input ->
@@ -807,7 +851,7 @@ class MainActivity : AppCompatActivity() {
         info: UpdateInfo,
         btnCheckUpdates: Button,
         progressUpdate: ProgressBar,
-        txtUpdateStatus: TextView
+        txtUpdateStatus: TextView,
     ) {
         btnCheckUpdates.isEnabled = false
         progressUpdate.visibility = View.VISIBLE
@@ -817,34 +861,37 @@ class MainActivity : AppCompatActivity() {
         txtUpdateStatus.text = "Downloading v${info.version} (0%)..."
 
         activityScope.launch {
-            val downloadResult = UpdateManager.downloadApk(
-                context = this@MainActivity,
-                downloadUrl = info.downloadUrl,
-                checksumUrl = info.checksumUrl
-            ) { percent ->
-                activityScope.launch(Dispatchers.Main) {
-                    progressUpdate.progress = percent
-                    txtUpdateStatus.text = "Downloading v${info.version} ($percent%)..."
+            val downloadResult =
+                UpdateManager.downloadApk(
+                    context = this@MainActivity,
+                    downloadUrl = info.downloadUrl,
+                    checksumUrl = info.checksumUrl,
+                ) { percent ->
+                    activityScope.launch(Dispatchers.Main) {
+                        progressUpdate.progress = percent
+                        txtUpdateStatus.text = "Downloading v${info.version} ($percent%)..."
+                    }
                 }
-            }
 
             btnCheckUpdates.isEnabled = true
             progressUpdate.visibility = View.GONE
             if (isFinishing || isDestroyed) return@launch
 
-            downloadResult.onSuccess { apkFile ->
-                if (isFinishing || isDestroyed) return@onSuccess
-                txtUpdateStatus.text = "Download complete. Starting installer..."
-                UpdateManager.installApk(this@MainActivity, apkFile)
-            }.onFailure { err ->
-                if (isFinishing || isDestroyed) return@onFailure
-                txtUpdateStatus.text = "Download failed"
-                Toast.makeText(
-                    this@MainActivity,
-                    "Failed to download update: ${err.message}",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
+            downloadResult
+                .onSuccess { apkFile ->
+                    if (isFinishing || isDestroyed) return@onSuccess
+                    txtUpdateStatus.text = "Download complete. Starting installer..."
+                    UpdateManager.installApk(this@MainActivity, apkFile)
+                }.onFailure { err ->
+                    if (isFinishing || isDestroyed) return@onFailure
+                    txtUpdateStatus.text = "Download failed"
+                    Toast
+                        .makeText(
+                            this@MainActivity,
+                            "Failed to download update: ${err.message}",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                }
         }
     }
 
@@ -852,33 +899,36 @@ class MainActivity : AppCompatActivity() {
         val currentToken = UpdateManager.getSavedToken(this) ?: ""
         val currentUrl = UpdateManager.getCustomUpdateUrl(this) ?: ""
 
-        val layout = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(50, 20, 50, 10)
-        }
+        val layout =
+            android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                setPadding(50, 20, 50, 10)
+            }
 
-        val tokenInput = EditText(this).apply {
-            hint = "GitHub Token (optional, for private repo)"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setText(currentToken)
-        }
-        val urlInput = EditText(this).apply {
-            hint = "Custom Update API URL (optional)"
-            setText(currentUrl)
-        }
+        val tokenInput =
+            EditText(this).apply {
+                hint = "GitHub Token (optional, for private repo)"
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                setText(currentToken)
+            }
+        val urlInput =
+            EditText(this).apply {
+                hint = "Custom Update API URL (optional)"
+                setText(currentUrl)
+            }
 
         layout.addView(tokenInput)
         layout.addView(urlInput)
 
-        AlertDialog.Builder(this)
+        AlertDialog
+            .Builder(this)
             .setTitle("Update Settings")
             .setView(layout)
             .setPositiveButton("Save") { _, _ ->
                 UpdateManager.saveToken(this, tokenInput.text.toString())
                 UpdateManager.saveCustomUpdateUrl(this, urlInput.text.toString())
                 Toast.makeText(this, "Update settings saved", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Cancel", null)
+            }.setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -893,10 +943,10 @@ class MainActivity : AppCompatActivity() {
 
             val active = position == index || (index == 4 && position == 0)
             screen.bar.setBackgroundColor(
-                getColor(if (active) R.color.primary else R.color.surface)
+                getColor(if (active) R.color.primary else R.color.surface),
             )
             screen.label.setTextColor(
-                getColor(if (active) R.color.on_surface else R.color.muted)
+                getColor(if (active) R.color.on_surface else R.color.muted),
             )
         }
     }
@@ -919,7 +969,8 @@ class MainActivity : AppCompatActivity() {
             view.findViewById<TextView>(R.id.notifTitle).text = row.title
             view.findViewById<TextView>(R.id.notifText).text = row.text
             view.findViewById<TextView>(R.id.notifTime).text =
-                java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                java.text
+                    .SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
                     .format(java.util.Date(row.time))
 
             val reply = view.findViewById<TextView>(R.id.btnNotifReply)
@@ -933,7 +984,8 @@ class MainActivity : AppCompatActivity() {
     /** Asks for a reply and sends it back to the device that posted it. */
     private fun askReply(row: NotificationRow) {
         val input = EditText(this)
-        AlertDialog.Builder(this)
+        AlertDialog
+            .Builder(this)
             .setTitle("Balas ${row.app}")
             .setView(input)
             .setPositiveButton("Kirim") { _, _ ->
@@ -941,8 +993,7 @@ class MainActivity : AppCompatActivity() {
                 if (text.isNotEmpty()) {
                     CoSyncNative.nativeSendNotificationReply(row.deviceId, row.id, text)
                 }
-            }
-            .setNegativeButton("Batal", null)
+            }.setNegativeButton("Batal", null)
             .show()
     }
 
@@ -959,12 +1010,13 @@ class MainActivity : AppCompatActivity() {
 
         container.removeAllViews()
         for (entry in entries) {
-            val text = TextView(this).apply {
-                this.text = entry
-                setTextColor(getColor(R.color.on_surface_variant))
-                textSize = 12f
-                setPadding(0, 6, 0, 6)
-            }
+            val text =
+                TextView(this).apply {
+                    this.text = entry
+                    setTextColor(getColor(R.color.on_surface_variant))
+                    textSize = 12f
+                    setPadding(0, 6, 0, 6)
+                }
             container.addView(text)
         }
     }
@@ -975,5 +1027,5 @@ private data class Screen(
     val view: View,
     val nav: View,
     val bar: View,
-    val label: TextView
+    val label: TextView,
 )

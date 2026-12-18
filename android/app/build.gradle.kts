@@ -83,4 +83,8 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.6.1")
     implementation("com.google.android.material:material:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
+
+    // Plain JVM tests for the logic that has no Android dependency (the
+    // shared UI state and the version comparison).
+    testImplementation("junit:junit:4.13.2")
 }

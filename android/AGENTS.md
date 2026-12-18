@@ -41,8 +41,13 @@ updater, dan UI.
 
 ## Verification
 
-- Build APK diverifikasi CI (`.github/workflows/ci.yml`, job `android`):
-  `gradle assembleRelease` plus verifikasi tanda tangan.
+- Build APK dan analisis diverifikasi CI (`.github/workflows/ci.yml`, job
+  `android`): `gradle assembleRelease`, `gradle lintRelease`,
+  `gradle testDebugUnitTest`, lalu ktlint + detekt (baseline di
+  `android/detekt-baseline.xml`).
+- Unit test JVM untuk logika tanpa Android ada di
+  `app/src/test/java/com/cosync/android/` (JUnit; Robolectric belum perlu
+  selama tidak ada panggilan framework Android).
 - `adb install -r` ke perangkat setelah APK rilis tersedia.
 
 ## Child DOX Index

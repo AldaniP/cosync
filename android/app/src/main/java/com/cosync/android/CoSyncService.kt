@@ -3,30 +3,30 @@ package com.cosync.android
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.admin.DevicePolicyManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.admin.DevicePolicyManager
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Context
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.os.BatteryManager
-import android.os.Handler
-import android.os.Looper
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaMetadata
-import android.media.session.MediaSessionManager
-import android.media.session.PlaybackState
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
 import android.os.IBinder
-import android.view.KeyEvent
+import android.os.Looper
 import android.util.Log
+import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -42,14 +42,16 @@ import java.io.File
  * Background ForegroundService that keeps the CoSync Rust node alive.
  */
 class CoSyncService : Service() {
-
     private val serviceJob = Job()
     private val serviceScope = CoroutineScope(Dispatchers.IO + serviceJob)
 
     private lateinit var clipboardManager: ClipboardManager
+
     @Volatile private var isInitialized = false
+
     @Volatile private var initDeferred = CompletableDeferred<Boolean>()
     private var pollingJob: Job? = null
+
     @Volatile private var ringPlayer: MediaPlayer? = null
 
     companion object {
@@ -83,9 +85,10 @@ class CoSyncService : Service() {
         const val TAG = "CoSyncService"
 
         fun start(context: Context) {
-            val intent = Intent(context, CoSyncService::class.java).apply {
-                action = ACTION_START
-            }
+            val intent =
+                Intent(context, CoSyncService::class.java).apply {
+                    action = ACTION_START
+                }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
@@ -93,75 +96,114 @@ class CoSyncService : Service() {
             }
         }
 
-        fun sendClipboard(context: Context, text: String) {
-            val intent = Intent(context, CoSyncService::class.java).apply {
-                action = ACTION_SEND_CLIPBOARD
-                putExtra(EXTRA_CLIPBOARD_TEXT, text)
-            }
+        fun sendClipboard(
+            context: Context,
+            text: String,
+        ) {
+            val intent =
+                Intent(context, CoSyncService::class.java).apply {
+                    action = ACTION_SEND_CLIPBOARD
+                    putExtra(EXTRA_CLIPBOARD_TEXT, text)
+                }
             startSafely(context, intent)
         }
 
-        fun confirmPairing(context: Context, deviceId: String) {
+        fun confirmPairing(
+            context: Context,
+            deviceId: String,
+        ) {
             sendDeviceCommand(context, ACTION_CONFIRM_PAIRING, deviceId)
         }
 
-        fun rejectPairing(context: Context, deviceId: String) {
+        fun rejectPairing(
+            context: Context,
+            deviceId: String,
+        ) {
             sendDeviceCommand(context, ACTION_REJECT_PAIRING, deviceId)
         }
 
         /** Starts a pairing over the relay with a code the user typed. */
-        fun startPairing(context: Context, code: String) {
-            val intent = Intent(context, CoSyncService::class.java).apply {
-                action = ACTION_START_PAIRING
-                putExtra(EXTRA_PAIRING_CODE, code)
-            }
+        fun startPairing(
+            context: Context,
+            code: String,
+        ) {
+            val intent =
+                Intent(context, CoSyncService::class.java).apply {
+                    action = ACTION_START_PAIRING
+                    putExtra(EXTRA_PAIRING_CODE, code)
+                }
             startSafely(context, intent)
         }
 
         /** Removes a device, so it has to be paired again. */
-        fun forgetDevice(context: Context, deviceId: String) {
+        fun forgetDevice(
+            context: Context,
+            deviceId: String,
+        ) {
             sendDeviceCommand(context, ACTION_FORGET_DEVICE, deviceId)
         }
 
         /** Pings one device. */
-        fun sendPing(context: Context, deviceId: String) {
+        fun sendPing(
+            context: Context,
+            deviceId: String,
+        ) {
             sendDeviceCommand(context, ACTION_SEND_PING, deviceId)
         }
 
         /** Sends a file to one device, or to every connected device when `deviceId` is empty. */
-        fun sendFile(context: Context, deviceId: String, path: String) {
-            val intent = Intent(context, CoSyncService::class.java).apply {
-                action = ACTION_SEND_FILE
-                putExtra(EXTRA_DEVICE_ID, deviceId)
-                putExtra(EXTRA_FILE_PATH, path)
-            }
+        fun sendFile(
+            context: Context,
+            deviceId: String,
+            path: String,
+        ) {
+            val intent =
+                Intent(context, CoSyncService::class.java).apply {
+                    action = ACTION_SEND_FILE
+                    putExtra(EXTRA_DEVICE_ID, deviceId)
+                    putExtra(EXTRA_FILE_PATH, path)
+                }
             startSafely(context, intent)
         }
 
         /** Shares text or a URL with every connected device. */
-        fun sendText(context: Context, text: String, isUrl: Boolean) {
-            val intent = Intent(context, CoSyncService::class.java).apply {
-                action = ACTION_SEND_TEXT
-                putExtra(EXTRA_TEXT, text)
-                putExtra(EXTRA_IS_URL, isUrl)
-            }
+        fun sendText(
+            context: Context,
+            text: String,
+            isUrl: Boolean,
+        ) {
+            val intent =
+                Intent(context, CoSyncService::class.java).apply {
+                    action = ACTION_SEND_TEXT
+                    putExtra(EXTRA_TEXT, text)
+                    putExtra(EXTRA_IS_URL, isUrl)
+                }
             startSafely(context, intent)
         }
 
         /** Answers the code pairing that is waiting for the user. */
-        fun confirmCodePairing(context: Context, accept: Boolean) {
-            val intent = Intent(context, CoSyncService::class.java).apply {
-                action = ACTION_CONFIRM_CODE_PAIRING
-                putExtra(EXTRA_ACCEPT, accept)
-            }
+        fun confirmCodePairing(
+            context: Context,
+            accept: Boolean,
+        ) {
+            val intent =
+                Intent(context, CoSyncService::class.java).apply {
+                    action = ACTION_CONFIRM_CODE_PAIRING
+                    putExtra(EXTRA_ACCEPT, accept)
+                }
             startSafely(context, intent)
         }
 
-        private fun sendDeviceCommand(context: Context, action: String, deviceId: String) {
-            val intent = Intent(context, CoSyncService::class.java).apply {
-                this.action = action
-                putExtra(EXTRA_DEVICE_ID, deviceId)
-            }
+        private fun sendDeviceCommand(
+            context: Context,
+            action: String,
+            deviceId: String,
+        ) {
+            val intent =
+                Intent(context, CoSyncService::class.java).apply {
+                    this.action = action
+                    putExtra(EXTRA_DEVICE_ID, deviceId)
+                }
             startSafely(context, intent)
         }
 
@@ -173,7 +215,10 @@ class CoSyncService : Service() {
          * receiver run. The service goes to the foreground immediately, so
          * `startForegroundService` is the right call.
          */
-        private fun startSafely(context: Context, intent: Intent) {
+        private fun startSafely(
+            context: Context,
+            intent: Intent,
+        ) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
@@ -188,13 +233,18 @@ class CoSyncService : Service() {
         createNotificationChannel()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int,
+    ): Int {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopForeground(true)
                 stopSelf()
                 return START_NOT_STICKY
             }
+
             ACTION_CONFIRM_PAIRING -> {
                 startInForeground()
                 val deviceId = intent.getStringExtra(EXTRA_DEVICE_ID) ?: ""
@@ -209,6 +259,7 @@ class CoSyncService : Service() {
                 }
                 return START_STICKY
             }
+
             ACTION_REJECT_PAIRING -> {
                 startInForeground()
                 val deviceId = intent.getStringExtra(EXTRA_DEVICE_ID) ?: ""
@@ -223,6 +274,7 @@ class CoSyncService : Service() {
                 }
                 return START_STICKY
             }
+
             ACTION_START_PAIRING -> {
                 startInForeground()
                 val code = intent.getStringExtra(EXTRA_PAIRING_CODE) ?: ""
@@ -237,6 +289,7 @@ class CoSyncService : Service() {
                 }
                 return START_STICKY
             }
+
             ACTION_FORGET_DEVICE -> {
                 startInForeground()
                 val deviceId = intent.getStringExtra(EXTRA_DEVICE_ID) ?: ""
@@ -249,11 +302,13 @@ class CoSyncService : Service() {
                 }
                 return START_STICKY
             }
+
             ACTION_STOP_RING -> {
                 startInForeground()
                 stopRinging()
                 return START_STICKY
             }
+
             ACTION_SEND_PING -> {
                 startInForeground()
                 val deviceId = intent.getStringExtra(EXTRA_DEVICE_ID) ?: ""
@@ -266,6 +321,7 @@ class CoSyncService : Service() {
                 }
                 return START_STICKY
             }
+
             ACTION_SEND_FILE -> {
                 startInForeground()
                 val deviceId = intent.getStringExtra(EXTRA_DEVICE_ID) ?: ""
@@ -284,6 +340,7 @@ class CoSyncService : Service() {
                 }
                 return START_STICKY
             }
+
             ACTION_SEND_TEXT -> {
                 startInForeground()
                 val text = intent.getStringExtra(EXTRA_TEXT) ?: ""
@@ -299,6 +356,7 @@ class CoSyncService : Service() {
                 }
                 return START_STICKY
             }
+
             ACTION_CONFIRM_CODE_PAIRING -> {
                 startInForeground()
                 val accept = intent.getBooleanExtra(EXTRA_ACCEPT, false)
@@ -309,6 +367,7 @@ class CoSyncService : Service() {
                 }
                 return START_STICKY
             }
+
             ACTION_SEND_CLIPBOARD -> {
                 startInForeground()
                 val text = intent.getStringExtra(EXTRA_CLIPBOARD_TEXT)
@@ -321,6 +380,7 @@ class CoSyncService : Service() {
                 }
                 return START_STICKY
             }
+
             else -> {
                 startInForeground()
                 ensureNodeStarted()
@@ -346,30 +406,31 @@ class CoSyncService : Service() {
         if (pollingJob != null && pollingJob?.isActive == true) {
             return current
         }
-        pollingJob = serviceScope.launch {
-            val dataDir = filesDir.absolutePath
-            val deviceName = Build.MODEL ?: "Android Device"
-            val externalDownloadDir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-            val downloadDir = (externalDownloadDir ?: File(filesDir, "downloads")).apply { mkdirs() }.absolutePath
+        pollingJob =
+            serviceScope.launch {
+                val dataDir = filesDir.absolutePath
+                val deviceName = Build.MODEL ?: "Android Device"
+                val externalDownloadDir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                val downloadDir = (externalDownloadDir ?: File(filesDir, "downloads")).apply { mkdirs() }.absolutePath
 
-            Log.i(TAG, "Initializing CoSync core: dataDir=$dataDir, name=$deviceName")
-            val ok = CoSyncNative.nativeInit(dataDir, deviceName, downloadDir, true)
-            isInitialized = ok
-            current.complete(ok)
-            if (!ok) {
-                Log.e(TAG, "Failed to initialize native CoSync node")
-                return@launch
+                Log.i(TAG, "Initializing CoSync core: dataDir=$dataDir, name=$deviceName")
+                val ok = CoSyncNative.nativeInit(dataDir, deviceName, downloadDir, true)
+                isInitialized = ok
+                current.complete(ok)
+                if (!ok) {
+                    Log.e(TAG, "Failed to initialize native CoSync node")
+                    return@launch
+                }
+
+                val deviceId = CoSyncNative.nativeGetDeviceId()
+                Log.i(TAG, "CoSync node running. Device ID: $deviceId")
+
+                startBatteryReporting()
+                startMediaReporting()
+
+                // Start polling loop (only one instance per node lifecycle)
+                pollEvents()
             }
-
-            val deviceId = CoSyncNative.nativeGetDeviceId()
-            Log.i(TAG, "CoSync node running. Device ID: $deviceId")
-
-            startBatteryReporting()
-            startMediaReporting()
-
-            // Start polling loop (only one instance per node lifecycle)
-            pollEvents()
-        }
         return current
     }
 
@@ -386,9 +447,10 @@ class CoSyncService : Service() {
             while (isActive) {
                 try {
                     val manager = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-                    val level = manager
-                        .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-                        .coerceIn(0, 100)
+                    val level =
+                        manager
+                            .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                            .coerceIn(0, 100)
 
                     val sticky = registerReceiver(null, filter)
                     val status = sticky?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
@@ -421,10 +483,11 @@ class CoSyncService : Service() {
 
             while (isActive) {
                 try {
-                    val session = manager.getActiveSessions(listener).firstOrNull { candidate ->
-                        candidate.playbackState?.state == PlaybackState.STATE_PLAYING ||
-                            candidate.playbackState?.state == PlaybackState.STATE_PAUSED
-                    }
+                    val session =
+                        manager.getActiveSessions(listener).firstOrNull { candidate ->
+                            candidate.playbackState?.state == PlaybackState.STATE_PLAYING ||
+                                candidate.playbackState?.state == PlaybackState.STATE_PAUSED
+                        }
 
                     if (session != null) {
                         val metadata = session.metadata
@@ -439,7 +502,12 @@ class CoSyncService : Service() {
                         if (title.isNotEmpty() && signature != last) {
                             last = signature
                             CoSyncNative.nativeSendMediaInfo(
-                                title, artist, album, playing, position, duration
+                                title,
+                                artist,
+                                album,
+                                playing,
+                                position,
+                                duration,
                             )
                         }
                     }
@@ -474,7 +542,11 @@ class CoSyncService : Service() {
                 val text = rawEvent.substringAfter("CLIPBOARD_RECEIVED|")
                 serviceScope.launch(Dispatchers.Main) {
                     try {
-                        val currentClip = clipboardManager.primaryClip?.getItemAt(0)?.coerceToText(this@CoSyncService)?.toString()
+                        val currentClip =
+                            clipboardManager.primaryClip
+                                ?.getItemAt(0)
+                                ?.coerceToText(this@CoSyncService)
+                                ?.toString()
                         if (text.isNotEmpty() && text != currentClip) {
                             clipboardManager.setPrimaryClip(ClipData.newPlainText("CoSync", text))
                             showToastNotification("Clipboard Synced", "Copied text from Mac")
@@ -484,6 +556,7 @@ class CoSyncService : Service() {
                     }
                 }
             }
+
             "CONNECTED" -> {
                 val deviceId = parts.getOrNull(1) ?: ""
                 // The name is hex encoded: it may contain the delimiter.
@@ -491,10 +564,12 @@ class CoSyncService : Service() {
                 CoSyncStatus.peerConnected(deviceId, name)
                 updateNotification("Connected to $name")
             }
+
             "DISCONNECTED" -> {
                 CoSyncStatus.peerDisconnected(parts.getOrNull(1) ?: "")
                 updateNotification("Waiting for devices...")
             }
+
             "DEVICES" -> {
                 val count = parts.getOrNull(1)?.toIntOrNull() ?: 0
                 val devices = ArrayList<DeviceRow>(count)
@@ -512,37 +587,43 @@ class CoSyncService : Service() {
                 }
                 CoSyncStatus.devices(devices)
             }
+
             "LOCK" -> {
                 // The flag says whether to lock (1) or leave it unlocked (0).
                 if (parts.getOrNull(2) != "0") {
                     lockDevice()
                 }
             }
+
             "MEDIA_INFO" -> {
                 // Title and artist are hex encoded: they may contain '|'.
                 val title = hexToString(parts.getOrNull(2) ?: "")
                 val artist = hexToString(parts.getOrNull(3) ?: "")
                 val playing = parts.getOrNull(4) == "true"
-                val label = if (title.isEmpty()) {
-                    null
-                } else {
-                    (if (playing) "▶ " else "⏸ ") + if (artist.isEmpty()) title else "$artist - $title"
-                }
+                val label =
+                    if (title.isEmpty()) {
+                        null
+                    } else {
+                        (if (playing) "▶ " else "⏸ ") + if (artist.isEmpty()) title else "$artist - $title"
+                    }
                 CoSyncStatus.mediaInfo(label)
             }
+
             "MEDIA_COMMAND" -> {
                 val command = parts.getOrNull(2) ?: return
                 val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                val keyCode = when (command) {
-                    "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
-                    "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
-                    "stop" -> KeyEvent.KEYCODE_MEDIA_STOP
-                    "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
-                    else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-                }
+                val keyCode =
+                    when (command) {
+                        "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+                        "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                        "stop" -> KeyEvent.KEYCODE_MEDIA_STOP
+                        "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+                        else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                    }
                 audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
                 audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
             }
+
             "NOTIFICATION_POSTED" -> {
                 val deviceId = parts.getOrNull(1) ?: ""
                 // The id is hex encoded: it contains the '|' delimiter.
@@ -554,51 +635,61 @@ class CoSyncService : Service() {
                 val canReply = parts.getOrNull(8) == "1"
 
                 CoSyncStatus.notificationReceived(
-                    NotificationRow(deviceId, id, app, title, text, time, canReply)
+                    NotificationRow(deviceId, id, app, title, text, time, canReply),
                 )
                 showToastNotification("$app: $title", text)
             }
+
             "NOTIFICATION_DISMISSED" -> {
                 val deviceId = parts.getOrNull(1) ?: ""
                 val id = hexToString(parts.getOrNull(2) ?: "")
                 CoSyncStatus.notificationDismissed(deviceId, id)
             }
+
             "PING" -> {
                 val deviceId = parts.getOrNull(1) ?: ""
                 val message = parts.drop(2).joinToString("|").ifEmpty { "Ping!" }
                 showToastNotification("Ping from ${deviceId.take(8)}", message)
             }
+
             "FIND_MY_PHONE" -> {
                 val deviceId = parts.getOrNull(1) ?: ""
                 ringDevice(deviceId)
             }
+
             "FIND_MY_PHONE_STOP" -> {
                 stopRinging()
             }
+
             "PAIRING_READY" -> {
                 val sas = parts.getOrNull(1) ?: return
                 // The peer name is hex encoded: it may contain '|'.
                 val name = hexToString(parts.getOrNull(2) ?: "").ifEmpty { "Device" }
                 CoSyncStatus.codePairingReady(sas, name)
             }
+
             "PAIRING_DONE" -> {
                 CoSyncStatus.pairingResolved()
                 CoSyncStatus.note("Paired with ${parts.getOrNull(2) ?: "device"}")
             }
+
             "PAIRING_FAILED" -> {
                 CoSyncStatus.pairingResolved()
                 CoSyncStatus.note("Pairing failed: ${parts.getOrNull(1) ?: "unknown error"}")
             }
+
             "PAIRING_NEEDED" -> {
                 val deviceId = parts.getOrNull(1) ?: return
                 val code = parts.getOrNull(2) ?: return
                 CoSyncStatus.pairingNeeded(deviceId, code)
                 showPairingNotification(deviceId, code)
             }
+
             "PAIRED" -> {
                 CoSyncStatus.pairingResolved()
                 updateNotification("Device paired successfully")
             }
+
             "SHARE_RECEIVED" -> {
                 val kind = parts.getOrNull(1) ?: "file"
                 // Name and payload are hex encoded: both are free text.
@@ -607,6 +698,7 @@ class CoSyncService : Service() {
                 CoSyncStatus.historyEntry("$kind: $name")
                 handleShareReceived(kind, name, payload)
             }
+
             "NOTIFICATION_REPLY" -> {
                 // The id is hex encoded: it contains the '|' delimiter.
                 val notifKey = hexToString(parts.getOrNull(2) ?: return)
@@ -620,6 +712,7 @@ class CoSyncService : Service() {
                     Log.w(TAG, "Notification $notifKey not found or does not support remote reply")
                 }
             }
+
             "NOTICE" -> {
                 // The notice is free text and may itself contain '|'.
                 val notice = rawEvent.substringAfter("NOTICE|")
@@ -629,7 +722,11 @@ class CoSyncService : Service() {
         }
     }
 
-    private fun handleShareReceived(kind: String, name: String, payload: String) {
+    private fun handleShareReceived(
+        kind: String,
+        name: String,
+        payload: String,
+    ) {
         when (kind) {
             "text", "url" -> {
                 // Copy received text/URL to Android clipboard on main thread
@@ -645,6 +742,7 @@ class CoSyncService : Service() {
                     }
                 }
             }
+
             "file" -> {
                 // The core writes into the app's private storage, because a
                 // modern Android app may not write to the public Downloads
@@ -670,7 +768,10 @@ class CoSyncService : Service() {
      * to the public Downloads folder directly. Older versions write the file
      * itself.
      */
-    private fun saveToPublicDownloads(source: File, displayName: String): String? {
+    private fun saveToPublicDownloads(
+        source: File,
+        displayName: String,
+    ): String? {
         if (!source.exists()) {
             return null
         }
@@ -679,30 +780,33 @@ class CoSyncService : Service() {
         // The name comes from the sending device: only its last component
         // may be used as a file name.
         val rawName = File(displayName).name
-        val safeName = if (rawName.isEmpty() || rawName == "." || rawName == "..") {
-            "received_file"
-        } else {
-            rawName
-        }
+        val safeName =
+            if (rawName.isEmpty() || rawName == "." || rawName == "..") {
+                "received_file"
+            } else {
+                rawName
+            }
         val mime = mimeTypeOf(safeName)
 
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, safeName)
-                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
-                    put(
-                        android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
-                        Environment.DIRECTORY_DOWNLOADS + "/" + folder
-                    )
-                    // The row is hidden from other apps until the copy is done.
-                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
-                }
+                val values =
+                    android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+                        put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+                        put(
+                            android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                            Environment.DIRECTORY_DOWNLOADS + "/" + folder,
+                        )
+                        // The row is hidden from other apps until the copy is done.
+                        put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+                    }
 
-                val uri = contentResolver.insert(
-                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                    values
-                ) ?: return null
+                val uri =
+                    contentResolver.insert(
+                        android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        values,
+                    ) ?: return null
 
                 try {
                     val out = contentResolver.openOutputStream(uri)
@@ -727,10 +831,11 @@ class CoSyncService : Service() {
                 "Download/$folder/$safeName"
             } else {
                 @Suppress("DEPRECATION")
-                val dir = File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    folder
-                ).apply { mkdirs() }
+                val dir =
+                    File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                        folder,
+                    ).apply { mkdirs() }
 
                 val destination = File(dir, safeName)
                 source.copyTo(destination, overwrite = true)
@@ -744,8 +849,8 @@ class CoSyncService : Service() {
     }
 
     /** The MIME type for a file name. */
-    private fun mimeTypeOf(name: String): String {
-        return when (name.substringAfterLast('.', "").lowercase()) {
+    private fun mimeTypeOf(name: String): String =
+        when (name.substringAfterLast('.', "").lowercase()) {
             "jpg", "jpeg" -> "image/jpeg"
             "png" -> "image/png"
             "gif" -> "image/gif"
@@ -758,7 +863,6 @@ class CoSyncService : Service() {
             "zip" -> "application/zip"
             else -> "application/octet-stream"
         }
-    }
 
     /** Decodes the hex encoded device name. */
     private fun hexToString(hex: String): String {
@@ -787,21 +891,24 @@ class CoSyncService : Service() {
             stopRinging()
 
             try {
-                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                val uri =
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
 
-                val player = MediaPlayer().apply {
-                    setDataSource(this@CoSyncService, uri)
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    )
-                    isLooping = true
-                    prepare()
-                    start()
-                }
+                val player =
+                    MediaPlayer().apply {
+                        setDataSource(this@CoSyncService, uri)
+                        setAudioAttributes(
+                            AudioAttributes
+                                .Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build(),
+                        )
+                        isLooping = true
+                        prepare()
+                        start()
+                    }
 
                 ringPlayer = player
                 showRingNotification(deviceId)
@@ -849,24 +956,28 @@ class CoSyncService : Service() {
 
     /** A notification with a button that stops the ring. */
     private fun showRingNotification(deviceId: String) {
-        val stopIntent = Intent(this, CoSyncService::class.java).apply {
-            action = ACTION_STOP_RING
-        }
-        val stopPending = PendingIntent.getService(
-            this,
-            42,
-            stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val stopIntent =
+            Intent(this, CoSyncService::class.java).apply {
+                action = ACTION_STOP_RING
+            }
+        val stopPending =
+            PendingIntent.getService(
+                this,
+                42,
+                stopIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
 
-        val notif = NotificationCompat.Builder(this, PAIRING_CHANNEL_ID)
-            .setContentTitle("Find my device")
-            .setContentText("Ringing because ${deviceId.take(8)} asked")
-            .setSmallIcon(R.drawable.ic_cosync)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setOngoing(true)
-            .addAction(android.R.drawable.ic_media_pause, "Stop", stopPending)
-            .build()
+        val notif =
+            NotificationCompat
+                .Builder(this, PAIRING_CHANNEL_ID)
+                .setContentTitle("Find my device")
+                .setContentText("Ringing because ${deviceId.take(8)} asked")
+                .setSmallIcon(R.drawable.ic_cosync)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setOngoing(true)
+                .addAction(android.R.drawable.ic_media_pause, "Stop", stopPending)
+                .build()
 
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(RING_NOTIFICATION_ID, notif)
@@ -892,25 +1003,29 @@ class CoSyncService : Service() {
         // so the activation screen is offered as a notification the user taps
         // instead of a direct `startActivity`.
         try {
-            val intent = Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                putExtra(MainActivity.EXTRA_ENABLE_ADMIN, true)
-            }
-            val pending = PendingIntent.getActivity(
-                this,
-                43,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
+            val intent =
+                Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    putExtra(MainActivity.EXTRA_ENABLE_ADMIN, true)
+                }
+            val pending =
+                PendingIntent.getActivity(
+                    this,
+                    43,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
 
-            val notif = NotificationCompat.Builder(this, PAIRING_CHANNEL_ID)
-                .setContentTitle("Enable device admin")
-                .setContentText("Tap to allow CoSync to lock the screen")
-                .setSmallIcon(R.drawable.ic_cosync)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setContentIntent(pending)
-                .setAutoCancel(true)
-                .build()
+            val notif =
+                NotificationCompat
+                    .Builder(this, PAIRING_CHANNEL_ID)
+                    .setContentTitle("Enable device admin")
+                    .setContentText("Tap to allow CoSync to lock the screen")
+                    .setSmallIcon(R.drawable.ic_cosync)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setContentIntent(pending)
+                    .setAutoCancel(true)
+                    .build()
 
             val notificationManager =
                 getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -922,12 +1037,16 @@ class CoSyncService : Service() {
 
     private fun buildForegroundNotification(status: String): Notification {
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-        val pendingIntent = PendingIntent.getActivity(
-            this, 0, launchIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        val pendingIntent =
+            PendingIntent.getActivity(
+                this,
+                0,
+                launchIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        return NotificationCompat
+            .Builder(this, CHANNEL_ID)
             .setContentTitle("CoSync")
             .setContentText(status)
             // Our own mark, not a system upload icon: this notification
@@ -944,54 +1063,68 @@ class CoSyncService : Service() {
         manager.notify(NOTIFICATION_ID, buildForegroundNotification(status))
     }
 
-    private fun showPairingNotification(deviceId: String, code: String) {
+    private fun showPairingNotification(
+        deviceId: String,
+        code: String,
+    ) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        val acceptIntent = Intent(this, CoSyncService::class.java).apply {
-            action = ACTION_CONFIRM_PAIRING
-            putExtra(EXTRA_DEVICE_ID, deviceId)
-            data = android.net.Uri.parse("cosync://pair/confirm/$deviceId")
-        }
-        val acceptPendingIntent = PendingIntent.getService(
-            this,
-            deviceId.hashCode(),
-            acceptIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val acceptIntent =
+            Intent(this, CoSyncService::class.java).apply {
+                action = ACTION_CONFIRM_PAIRING
+                putExtra(EXTRA_DEVICE_ID, deviceId)
+                data = android.net.Uri.parse("cosync://pair/confirm/$deviceId")
+            }
+        val acceptPendingIntent =
+            PendingIntent.getService(
+                this,
+                deviceId.hashCode(),
+                acceptIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
 
-        val rejectIntent = Intent(this, CoSyncService::class.java).apply {
-            action = ACTION_REJECT_PAIRING
-            putExtra(EXTRA_DEVICE_ID, deviceId)
-            data = android.net.Uri.parse("cosync://pair/reject/$deviceId")
-        }
-        val rejectPendingIntent = PendingIntent.getService(
-            this,
-            deviceId.hashCode() xor 1,
-            rejectIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val rejectIntent =
+            Intent(this, CoSyncService::class.java).apply {
+                action = ACTION_REJECT_PAIRING
+                putExtra(EXTRA_DEVICE_ID, deviceId)
+                data = android.net.Uri.parse("cosync://pair/reject/$deviceId")
+            }
+        val rejectPendingIntent =
+            PendingIntent.getService(
+                this,
+                deviceId.hashCode() xor 1,
+                rejectIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
 
-        val notif = NotificationCompat.Builder(this, PAIRING_CHANNEL_ID)
-            .setContentTitle("CoSync Pairing Request")
-            .setContentText("Pairing Code: $code - Verify this code matches your Mac")
-            .setSmallIcon(android.R.drawable.ic_dialog_alert)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .addAction(android.R.drawable.ic_input_add, "Accept", acceptPendingIntent)
-            .addAction(android.R.drawable.ic_delete, "Reject", rejectPendingIntent)
-            .setAutoCancel(true)
-            .build()
+        val notif =
+            NotificationCompat
+                .Builder(this, PAIRING_CHANNEL_ID)
+                .setContentTitle("CoSync Pairing Request")
+                .setContentText("Pairing Code: $code - Verify this code matches your Mac")
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .addAction(android.R.drawable.ic_input_add, "Accept", acceptPendingIntent)
+                .addAction(android.R.drawable.ic_delete, "Reject", rejectPendingIntent)
+                .setAutoCancel(true)
+                .build()
         manager.notify(deviceId, PAIRING_NOTIFICATION_ID, notif)
     }
 
-    private fun showToastNotification(title: String, message: String) {
+    private fun showToastNotification(
+        title: String,
+        message: String,
+    ) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val notif = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(title)
-            .setContentText(message)
-            .setSmallIcon(R.drawable.ic_cosync)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setAutoCancel(true)
-            .build()
+        val notif =
+            NotificationCompat
+                .Builder(this, CHANNEL_ID)
+                .setContentTitle(title)
+                .setContentText(message)
+                .setSmallIcon(R.drawable.ic_cosync)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setAutoCancel(true)
+                .build()
         manager.notify(3001, notif)
     }
 
@@ -999,24 +1132,26 @@ class CoSyncService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java)
 
-            val service = NotificationChannel(
-                CHANNEL_ID,
-                "CoSync Background Service",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Keeps CoSync sync connection active"
-            }
+            val service =
+                NotificationChannel(
+                    CHANNEL_ID,
+                    "CoSync Background Service",
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply {
+                    description = "Keeps CoSync sync connection active"
+                }
             manager.createNotificationChannel(service)
 
             // A pairing request has to be noticed, so it gets its own high
             // importance channel instead of the quiet service one.
-            val pairing = NotificationChannel(
-                PAIRING_CHANNEL_ID,
-                "CoSync Pairing Requests",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Asks you to confirm a new device"
-            }
+            val pairing =
+                NotificationChannel(
+                    PAIRING_CHANNEL_ID,
+                    "CoSync Pairing Requests",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = "Asks you to confirm a new device"
+                }
             manager.createNotificationChannel(pairing)
         }
     }

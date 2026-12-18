@@ -222,6 +222,19 @@ jobs:
         run: |
           cd android
           gradle lintRelease -PcosyncVersionCode=$VERSION_CODE -PcosyncVersionName=$VERSION_NAME
+      - name: Run Android unit tests
+        run: |
+          cd android
+          gradle testDebugUnitTest
+      - name: Kotlin static analysis
+        run: |
+          curl -sSL -o ktlint.zip https://github.com/pinterest/ktlint/releases/download/2.0.0/ktlint-2.0.0.zip
+          unzip -q ktlint.zip
+          ktlint-2.0.0/bin/ktlint "android/app/src/main/java/**/*.kt" "android/app/src/test/java/**/*.kt"
+
+          curl -sSL -o detekt.jar https://github.com/detekt/detekt/releases/download/v1.23.8/detekt-cli-1.23.8-all.jar
+          java -jar detekt.jar --input android/app/src/main/java \
+            --build-upon-default-config --baseline android/detekt-baseline.xml
       - name: Verify Android APK is Signed
         run: |
           echo "==> Verifying APK signature..."

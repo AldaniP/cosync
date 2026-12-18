@@ -16,7 +16,6 @@ import java.util.concurrent.ConcurrentHashMap
  * and handle remote replies from macOS.
  */
 class CoSyncNotificationListener : NotificationListenerService() {
-
     companion object {
         private const val TAG = "CoSyncNotifListener"
 
@@ -29,7 +28,10 @@ class CoSyncNotificationListener : NotificationListenerService() {
         /**
          * Sends a remote reply to an active notification.
          */
-        fun replyToNotification(key: String, message: String): Boolean {
+        fun replyToNotification(
+            key: String,
+            message: String,
+        ): Boolean {
             val action = replyActions[key] ?: return false
             val current = instance ?: return false
 
@@ -84,20 +86,22 @@ class CoSyncNotificationListener : NotificationListenerService() {
         val extras = notification.extras ?: return
 
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-            ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
-            ?: ""
+        val text =
+            extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+                ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+                ?: ""
 
         // Skip empty notifications
         if (title.isEmpty() && text.isEmpty()) return
 
         val pkgName = sbn.packageName
-        val appName = try {
-            val appInfo = packageManager.getApplicationInfo(pkgName, 0)
-            packageManager.getApplicationLabel(appInfo).toString()
-        } catch (e: PackageManager.NameNotFoundException) {
-            pkgName
-        }
+        val appName =
+            try {
+                val appInfo = packageManager.getApplicationInfo(pkgName, 0)
+                packageManager.getApplicationLabel(appInfo).toString()
+            } catch (e: PackageManager.NameNotFoundException) {
+                pkgName
+            }
 
         val convTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString() ?: ""
         val key = sbn.key
@@ -122,7 +126,7 @@ class CoSyncNotificationListener : NotificationListenerService() {
             text = text,
             timestamp = sbn.postTime,
             canReply = canReply,
-            conversationTitle = convTitle
+            conversationTitle = convTitle,
         )
     }
 

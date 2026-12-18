@@ -1,7 +1,7 @@
 package com.cosync.android
 
-import android.app.PendingIntent
 import android.annotation.SuppressLint
+import android.app.PendingIntent
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -21,7 +21,6 @@ import androidx.annotation.RequiresApi
  */
 @RequiresApi(Build.VERSION_CODES.N)
 class ClipboardTileService : TileService() {
-
     override fun onStartListening() {
         super.onStartListening()
         val tile = qsTile ?: return
@@ -42,13 +41,14 @@ class ClipboardTileService : TileService() {
         // A tile cannot read the clipboard on Android 10+: the activity is
         // opened and does it while it has the focus.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val intent = Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                putExtra(MainActivity.EXTRA_SEND_CLIPBOARD_ONCE, true)
-            }
+            val intent =
+                Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    putExtra(MainActivity.EXTRA_SEND_CLIPBOARD_ONCE, true)
+                }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startActivityAndCollapse(
-                    PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+                    PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE),
                 )
             } else {
                 @Suppress("DEPRECATION")
@@ -64,7 +64,11 @@ class ClipboardTileService : TileService() {
             return
         }
 
-        val text = clipboard.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+        val text =
+            clipboard.primaryClip
+                ?.getItemAt(0)
+                ?.coerceToText(this)
+                ?.toString()
         if (text.isNullOrEmpty()) {
             Toast.makeText(this, "No text in clipboard", Toast.LENGTH_SHORT).show()
             return

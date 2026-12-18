@@ -1,0 +1,92 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:UpdateManager.kt$UpdateManager$status == HttpURLConnection.HTTP_MOVED_PERM || status == HttpURLConnection.HTTP_MOVED_TEMP || status == HttpURLConnection.HTTP_SEE_OTHER || status == 307 || status == 308</ID>
+    <ID>CyclomaticComplexMethod:CoSyncService.kt$CoSyncService$override fun onStartCommand( intent: Intent?, flags: Int, startId: Int, ): Int</ID>
+    <ID>CyclomaticComplexMethod:CoSyncService.kt$CoSyncService$private fun handleEvent(rawEvent: String)</ID>
+    <ID>CyclomaticComplexMethod:MainActivity.kt$MainActivity$override fun onCreate(savedInstanceState: Bundle?)</ID>
+    <ID>CyclomaticComplexMethod:MainActivity.kt$MainActivity$private fun showStatus()</ID>
+    <ID>CyclomaticComplexMethod:UpdateManager.kt$UpdateManager$suspend fun checkForUpdate( context: Context, token: String? = getSavedToken(context), customUrl: String? = getCustomUpdateUrl(context), ): Result&lt;UpdateInfo&gt;</ID>
+    <ID>CyclomaticComplexMethod:UpdateManager.kt$UpdateManager$suspend fun downloadApk( context: Context, downloadUrl: String, checksumUrl: String? = null, token: String? = getSavedToken(context), onProgress: (Int) -&gt; Unit, ): Result&lt;File&gt;</ID>
+    <ID>LargeClass:CoSyncService.kt$CoSyncService : Service</ID>
+    <ID>LargeClass:MainActivity.kt$MainActivity : AppCompatActivity</ID>
+    <ID>LongMethod:CoSyncService.kt$CoSyncService$override fun onStartCommand( intent: Intent?, flags: Int, startId: Int, ): Int</ID>
+    <ID>LongMethod:CoSyncService.kt$CoSyncService$private fun handleEvent(rawEvent: String)</ID>
+    <ID>LongMethod:CoSyncService.kt$CoSyncService$private fun saveToPublicDownloads( source: File, displayName: String, ): String?</ID>
+    <ID>LongMethod:MainActivity.kt$MainActivity$override fun onCreate(savedInstanceState: Bundle?)</ID>
+    <ID>LongMethod:MainActivity.kt$MainActivity$private fun showStatus()</ID>
+    <ID>LongMethod:UpdateManager.kt$UpdateManager$suspend fun checkForUpdate( context: Context, token: String? = getSavedToken(context), customUrl: String? = getCustomUpdateUrl(context), ): Result&lt;UpdateInfo&gt;</ID>
+    <ID>LongMethod:UpdateManager.kt$UpdateManager$suspend fun downloadApk( context: Context, downloadUrl: String, checksumUrl: String? = null, token: String? = getSavedToken(context), onProgress: (Int) -&gt; Unit, ): Result&lt;File&gt;</ID>
+    <ID>LongParameterList:CoSyncNative.kt$CoSyncNative$( id: String, packageName: String, appName: String, title: String, text: String, timestamp: Long, canReply: Boolean, conversationTitle: String, )</ID>
+    <ID>LongParameterList:CoSyncNative.kt$CoSyncNative$( title: String, artist: String, album: String, playing: Boolean, position: Long, duration: Long, )</ID>
+    <ID>MagicNumber:CoSyncService.kt$CoSyncService$100</ID>
+    <ID>MagicNumber:CoSyncService.kt$CoSyncService$150</ID>
+    <ID>MagicNumber:CoSyncService.kt$CoSyncService$16</ID>
+    <ID>MagicNumber:CoSyncService.kt$CoSyncService$3</ID>
+    <ID>MagicNumber:CoSyncService.kt$CoSyncService$3000</ID>
+    <ID>MagicNumber:CoSyncService.kt$CoSyncService$3001</ID>
+    <ID>MagicNumber:CoSyncService.kt$CoSyncService$4</ID>
+    <ID>MagicNumber:CoSyncService.kt$CoSyncService$42</ID>
+    <ID>MagicNumber:CoSyncService.kt$CoSyncService$43</ID>
+    <ID>MagicNumber:CoSyncService.kt$CoSyncService$5</ID>
+    <ID>MagicNumber:CoSyncService.kt$CoSyncService$6</ID>
+    <ID>MagicNumber:CoSyncService.kt$CoSyncService$60_000</ID>
+    <ID>MagicNumber:CoSyncService.kt$CoSyncService$7</ID>
+    <ID>MagicNumber:CoSyncService.kt$CoSyncService$8</ID>
+    <ID>MagicNumber:CoSyncStatus.kt$CoSyncStatus$10</ID>
+    <ID>MagicNumber:CoSyncStatus.kt$CoSyncStatus$30</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$10</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$12f</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$13f</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$20</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$22f</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$3</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$30</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$30.0</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$300</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$4</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$50</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$6</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$8</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity.&lt;no name provided&gt;$1000</ID>
+    <ID>MagicNumber:UpdateManager.kt$UpdateManager$100</ID>
+    <ID>MagicNumber:UpdateManager.kt$UpdateManager$10000</ID>
+    <ID>MagicNumber:UpdateManager.kt$UpdateManager$15000</ID>
+    <ID>MagicNumber:UpdateManager.kt$UpdateManager$16384</ID>
+    <ID>MagicNumber:UpdateManager.kt$UpdateManager$200</ID>
+    <ID>MagicNumber:UpdateManager.kt$UpdateManager$299</ID>
+    <ID>MagicNumber:UpdateManager.kt$UpdateManager$307</ID>
+    <ID>MagicNumber:UpdateManager.kt$UpdateManager$308</ID>
+    <ID>MagicNumber:UpdateManager.kt$UpdateManager$5</ID>
+    <ID>MagicNumber:UpdateManager.kt$UpdateManager$60000</ID>
+    <ID>MaxLineLength:CoSyncNative.kt$CoSyncNative$*</ID>
+    <ID>MaxLineLength:MainActivity.kt$MainActivity$inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD</ID>
+    <ID>NestedBlockDepth:CoSyncService.kt$CoSyncService$private fun saveToPublicDownloads( source: File, displayName: String, ): String?</ID>
+    <ID>NestedBlockDepth:MainActivity.kt$MainActivity$private fun displayName(uri: Uri): String</ID>
+    <ID>ReturnCount:ClipboardTileService.kt$ClipboardTileService$@SuppressLint("StartActivityAndCollapseDeprecated") override fun onClick()</ID>
+    <ID>ReturnCount:CoSyncNotificationListener.kt$CoSyncNotificationListener$override fun onNotificationPosted(sbn: StatusBarNotification?)</ID>
+    <ID>ReturnCount:CoSyncNotificationListener.kt$CoSyncNotificationListener$private fun findReplyAction(notification: Notification): Notification.Action?</ID>
+    <ID>ReturnCount:CoSyncNotificationListener.kt$CoSyncNotificationListener.Companion$fun replyToNotification( key: String, message: String, ): Boolean</ID>
+    <ID>ReturnCount:CoSyncService.kt$CoSyncService$@Synchronized private fun ensureNodeStarted(): CompletableDeferred&lt;Boolean&gt;</ID>
+    <ID>ReturnCount:CoSyncService.kt$CoSyncService$override fun onStartCommand( intent: Intent?, flags: Int, startId: Int, ): Int</ID>
+    <ID>ReturnCount:CoSyncService.kt$CoSyncService$private fun handleEvent(rawEvent: String)</ID>
+    <ID>ReturnCount:CoSyncService.kt$CoSyncService$private fun saveToPublicDownloads( source: File, displayName: String, ): String?</ID>
+    <ID>ReturnCount:MainActivity.kt$MainActivity$private fun renderDevices(devices: List&lt;DeviceRow&gt;)</ID>
+    <ID>ReturnCount:UpdateManager.kt$UpdateManager$fun isVersionNewer( remote: String, current: String, ): Boolean</ID>
+    <ID>ReturnCount:UpdateManager.kt$UpdateManager$private fun loadPendingApk(context: Context): File?</ID>
+    <ID>SwallowedException:CoSyncNotificationListener.kt$CoSyncNotificationListener$e: PackageManager.NameNotFoundException</ID>
+    <ID>SwallowedException:MainActivity.kt$MainActivity$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:CoSyncService.kt$CoSyncService$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:MainActivity.kt$MainActivity$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:ShareReceiverActivity.kt$ShareReceiverActivity$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:UpdateManager.kt$UpdateManager$e: Exception</ID>
+    <ID>TooManyFunctions:CoSyncNative.kt$CoSyncNative</ID>
+    <ID>TooManyFunctions:CoSyncService.kt$CoSyncService : Service</ID>
+    <ID>TooManyFunctions:CoSyncService.kt$CoSyncService$Companion</ID>
+    <ID>TooManyFunctions:CoSyncStatus.kt$CoSyncStatus</ID>
+    <ID>TooManyFunctions:MainActivity.kt$MainActivity : AppCompatActivity</ID>
+    <ID>TooManyFunctions:UpdateManager.kt$UpdateManager</ID>
+    <ID>UseCheckOrError:ShareReceiverActivity.kt$ShareReceiverActivity$throw IllegalStateException("the shared file could not be opened")</ID>
+  </CurrentIssues>
+</SmellBaseline>

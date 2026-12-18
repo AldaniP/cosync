@@ -19,7 +19,7 @@ object CoSyncNative {
         dataDir: String,
         deviceName: String,
         downloadDir: String,
-        useLan: Boolean
+        useLan: Boolean,
     ): Boolean
 
     /**
@@ -75,7 +75,10 @@ object CoSyncNative {
     /**
      * Sends clipboard text to a specific peer (or all connected peers if deviceId is empty).
      */
-    external fun nativeSendClipboard(deviceId: String, text: String): Boolean
+    external fun nativeSendClipboard(
+        deviceId: String,
+        text: String,
+    ): Boolean
 
     /**
      * Generates a pairing code to show on this device, grouped for reading.
@@ -99,7 +102,10 @@ object CoSyncNative {
     /**
      * Reports this device's battery to every connected peer.
      */
-    external fun nativeSendBattery(level: Int, charging: Boolean): Boolean
+    external fun nativeSendBattery(
+        level: Int,
+        charging: Boolean,
+    ): Boolean
 
     /**
      * Reports what this device is playing to every connected peer.
@@ -110,22 +116,31 @@ object CoSyncNative {
         album: String,
         playing: Boolean,
         position: Long,
-        duration: Long
+        duration: Long,
     ): Boolean
 
     /**
      * Sends a media command to one device.
      */
-    external fun nativeSendMediaCommand(deviceId: String, command: String): Boolean
+    external fun nativeSendMediaCommand(
+        deviceId: String,
+        command: String,
+    ): Boolean
 
     /** Moves the pointer of the peer by a delta. */
-    external fun nativeSendInputMove(dx: Double, dy: Double): Boolean
+    external fun nativeSendInputMove(
+        dx: Double,
+        dy: Double,
+    ): Boolean
 
     /** Clicks a button on the peer: 0 is left, 1 is right. */
     external fun nativeSendInputClick(button: Int): Boolean
 
     /** Scrolls on the peer. */
-    external fun nativeSendInputScroll(dx: Double, dy: Double): Boolean
+    external fun nativeSendInputScroll(
+        dx: Double,
+        dy: Double,
+    ): Boolean
 
     /** Types text on the peer. */
     external fun nativeSendInputText(text: String): Boolean
@@ -138,12 +153,19 @@ object CoSyncNative {
     /**
      * Sends a local file to a target peer. Returns transfer ID, or empty string on error.
      */
-    external fun nativeSendFile(deviceId: String, filePath: String): String
+    external fun nativeSendFile(
+        deviceId: String,
+        filePath: String,
+    ): String
 
     /**
      * Sends text or a URL directly to a target peer.
      */
-    external fun nativeSendText(deviceId: String, text: String, isUrl: Boolean): Boolean
+    external fun nativeSendText(
+        deviceId: String,
+        text: String,
+        isUrl: Boolean,
+    ): Boolean
 
     /**
      * Returns current clipboard text stored in memory from network sync.
@@ -161,13 +183,16 @@ object CoSyncNative {
         text: String,
         timestamp: Long,
         canReply: Boolean,
-        conversationTitle: String
+        conversationTitle: String,
     ): Boolean
 
     /**
      * Sends a dismiss for a notification from Android to connected peers.
      */
-    external fun nativeDismissNotification(targetDeviceId: String, id: String): Boolean
+    external fun nativeDismissNotification(
+        targetDeviceId: String,
+        id: String,
+    ): Boolean
 
     /**
      * Sends a reply to an Android notification.
@@ -175,7 +200,7 @@ object CoSyncNative {
     external fun nativeSendNotificationReply(
         targetDeviceId: String,
         id: String,
-        text: String
+        text: String,
     ): Boolean
 
     /**

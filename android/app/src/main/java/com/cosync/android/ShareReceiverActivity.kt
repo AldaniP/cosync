@@ -22,7 +22,6 @@ import java.io.FileOutputStream
  * a cold start, when the service has not finished initialising yet.
  */
 class ShareReceiverActivity : AppCompatActivity() {
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -44,12 +43,13 @@ class ShareReceiverActivity : AppCompatActivity() {
         }
 
         if (intent.hasExtra(Intent.EXTRA_STREAM)) {
-            val uri = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                intent.getParcelableExtra(Intent.EXTRA_STREAM)
-            }
+            val uri =
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
 
             if (uri != null) {
                 shareFileUri(uri)
@@ -73,20 +73,22 @@ class ShareReceiverActivity : AppCompatActivity() {
 
                 CoSyncService.sendFile(this@ShareReceiverActivity, "", tempFile.absolutePath)
                 runOnUiThread {
-                    Toast.makeText(
-                        this@ShareReceiverActivity,
-                        "Sending file via CoSync...",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    Toast
+                        .makeText(
+                            this@ShareReceiverActivity,
+                            "Sending file via CoSync...",
+                            Toast.LENGTH_SHORT,
+                        ).show()
                     finish()
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    Toast.makeText(
-                        this@ShareReceiverActivity,
-                        "Error: ${e.message}",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    Toast
+                        .makeText(
+                            this@ShareReceiverActivity,
+                            "Error: ${e.message}",
+                            Toast.LENGTH_SHORT,
+                        ).show()
                     finish()
                 }
             }
