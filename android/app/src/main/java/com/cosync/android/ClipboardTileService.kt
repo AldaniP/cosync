@@ -1,6 +1,7 @@
 package com.cosync.android
 
 import android.app.PendingIntent
+import android.annotation.SuppressLint
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -32,6 +33,9 @@ class ClipboardTileService : TileService() {
         tile.updateTile()
     }
 
+    // The Intent overload is deprecated, but the PendingIntent one only
+    // exists from Android 14, and this is the branch for older versions.
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
 

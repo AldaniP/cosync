@@ -62,6 +62,10 @@ jobs:
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --locked
       - name: Fuzz for a few minutes
+        # rust-toolchain.toml pins stable for the repository; the fuzzer
+        # needs nightly, so it is forced for this step and its children.
+        env:
+          RUSTUP_TOOLCHAIN: nightly
         run: |
           cd engine/cosync-core
           for target in decode_frame decode_body parse_hello; do

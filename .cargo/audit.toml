@@ -1,0 +1,13 @@
+[advisories]
+# rustls-webpki 0.102.8 comes only from rumqttc 0.25.1 (the newest release),
+# which pins rustls 0.22. There is no newer 0.102.x, and the MQTT client
+# cannot move to the 0.103 line without replacing rumqttc. The public broker
+# certificates are signed by public CAs, so the practical exposure is a
+# compromised CA. Revisit when rumqttc moves to rustls 0.23+.
+ignore = [
+    "RUSTSEC-2026-0099",
+    "RUSTSEC-2026-0098",
+    "RUSTSEC-2026-0049",
+    "RUSTSEC-2026-0104",
+    "RUSTSEC-2026-0382",
+]
