@@ -189,3 +189,102 @@ cosystem/
    Milestone di atas adalah rencana awal. Fitur sesudahnya (media, remote
    input, lock, battery, ping, find my phone, updater) tercatat di
    `CHANGELOG.md`, dan spesifikasi protokolnya di `proto/SPEC.md`.
+
+---
+
+## 6. DOX (Hierarki AGENTS.md)
+
+Repo ini memakai DOX: setiap `AGENTS.md` adalah kontrak kerja yang mengikat
+untuk subtree-nya. Produk kerja, materi sumber, instruksi, catatan, aset, dan
+dokumentasi tahan lama harus dapat dipahami dari `AGENTS.md` terdekat plus
+seluruh parent di atasnya.
+
+### Baca Sebelum Mengedit
+
+1. Baca root `AGENTS.md`.
+2. Identifikasi setiap file/folder yang akan disentuh.
+3. Telusuri dari root ke setiap target path.
+4. Baca setiap `AGENTS.md` di sepanjang rute.
+5. Bila parent `AGENTS.md` mencantumkan child `AGENTS.md` yang cakupannya
+   memuat path itu, baca child tersebut dan lanjutkan dari sana.
+6. Gunakan `AGENTS.md` terdekat sebagai kontrak lokal dan parent doc untuk
+   aturan repo-wide.
+7. Bila dokumen bertentangan, dokumen terdekat mengatur detail lokal, tetapi
+   tidak ada child doc yang boleh melemahkan DOX.
+
+Jangan mengandalkan ingatan. Baca ulang rantai DOX yang relevan di sesi ini
+sebelum mengedit.
+
+### Perbarui Setelah Mengedit
+
+Setiap perubahan bermakna wajib melalui pass DOX sebelum tugas dinyatakan
+selesai. Perbarui `AGENTS.md` pemilik terdekat bila perubahan menyentuh:
+
+- tujuan, cakupan, kepemilikan, atau tanggung jawab
+- struktur, kontrak, alur kerja, atau aturan operasional yang tahan lama
+- input/output, izin, batasan, efek samping, atau artefak yang diwajibkan
+- preferensi pengguna soal perilaku, komunikasi, proses, organisasi, kualitas
+- pembuatan, penghapusan, pemindahan, rename, atau isi indeks `AGENTS.md`
+
+Perbarui parent doc bila struktur/kepemilikan/alur kerja/indeks child di
+tingkat parent berubah. Perbarui child doc bila perubahan parent mengubah
+aturan lokal. Hapus teks basi atau kontradiktif segera. Edit kecil yang tidak
+mengubah perilaku/kontrak boleh tidak mengubah doc, tetapi pass DOX tetap
+dijalankan.
+
+### Hierarki
+
+- Root `AGENTS.md` adalah rel: instruksi proyek, preferensi global, aturan
+  alur kerja tahan lama, dan Child DOX Index tingkat atas.
+- Child `AGENTS.md` memegang instruksi domainnya sendiri dan Child DOX
+  Index-nya sendiri.
+- Setiap parent menjelaskan apa yang dicakup child langsungnya dan apa yang
+  tetap dimiliki parent.
+- Semakin dekat doc ke pekerjaan, semakin spesifik dan praktis isinya.
+
+### Bentuk Child Doc
+
+Urutan bagian default: Purpose, Ownership, Local Contracts, Work Guidance,
+Verification, Child DOX Index. Child `AGENTS.md` dibuat ketika sebuah folder
+menjadi batas yang tahan lama dengan tujuan/aturan/tanggung jawab/alur
+kerja/materi/standar kualitasnya sendiri. Work Guidance harus mencerminkan
+standar saat ini; Verification harus mencerminkan pengecekan yang benar-benar
+ada.
+
+### Gaya
+
+- Ringkas, mutakhir, operasional.
+- Dokumentasikan kontrak yang stabil, bukan catatan harian.
+- Aturan broad di parent, detail konkret di child.
+- Bullet langsung dengan nama eksplisit.
+- Jangan menduplikasi aturan di banyak file kecuali tiap scope butuh versi
+  lokal.
+- Hapus catatan basi daripada menjelaskan sejarah.
+- Pangkas pernyataan jelas, aturan berulang, detail salah tempat, dan
+  peringatan untuk risiko yang sudah tidak ada.
+
+### Closeout
+
+1. Cek ulang path yang berubah terhadap rantai DOX.
+2. Perbarui doc pemilik terdekat dan parent/child yang terdampak.
+3. Segarkan setiap Child DOX Index yang terdampak.
+4. Hapus teks basi atau kontradiktif.
+5. Jalankan verifikasi yang ada bila relevan.
+6. Laporkan doc yang sengaja tidak diubah dan alasannya.
+
+### Child DOX Index
+
+- `engine/AGENTS.md` - inti Rust (library + daemon), aturan UI-agnostic dan
+  keamanan jaringan.
+  - `engine/cosync-core/AGENTS.md` - kontrak protokol, kripto, transport,
+    plugin, store, FFI.
+  - `engine/cosync-daemon/AGENTS.md` - CLI/daemon headless dan IPC.
+- `android/AGENTS.md` - shell Kotlin tipis, JNI, layanan Android, UI.
+- `macos/AGENTS.md` - menu bar app AppKit via objc2.
+- `proto/AGENTS.md` - spesifikasi protokol normatif dan vektor uji.
+- `docs/AGENTS.md` - dokumentasi proyek.
+- `scripts/AGENTS.md` - skrip build/dev/demo.
+- `.github/AGENTS.md` - CI, rilis, dan template kolaborasi.
+
+`windows/` dan `ios/` belum punya child DOX: keduanya placeholder tanpa kode
+(dijelaskan di `README.md` masing-masing).
