@@ -1,0 +1,36 @@
+[package]
+name = "cosync-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+# Detached from the root workspace: cargo-fuzz builds with its own flags.
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+cosync-core = { path = ".." }
+
+[[bin]]
+name = "decode_frame"
+path = "fuzz_targets/decode_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_body"
+path = "fuzz_targets/decode_body.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_hello"
+path = "fuzz_targets/parse_hello.rs"
+test = false
+doc = false
+bench = false

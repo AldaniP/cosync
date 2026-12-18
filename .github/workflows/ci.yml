@@ -42,6 +42,68 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+  audit:
+    name: dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@cargo-audit
+      - run: cargo audit
+
+  fuzz:
+    name: fuzz the parsers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cosync-fuzz
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Fuzz for a few minutes
+        run: |
+          cd engine/cosync-core
+          for target in decode_frame decode_body parse_hello; do
+            echo "==> $target"
+            cargo fuzz run "$target" -- -max_total_time=120 -rss_limit_mb=2048
+          done
+
+  coverage:
+    name: coverage (dispatch only)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - run: cargo llvm-cov --workspace --lcov --output-path lcov.info
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: lcov.info
+
+  mutants:
+    name: mutation testing (dispatch only)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cosync-mutants
+      - uses: taiki-e/install-action@cargo-mutants
+      - name: Mutate the protocol parsers and the session
+        run: |
+          cargo mutants -p cosync-core \
+            -f 'engine/cosync-core/src/protocol/*.rs' \
+            -f 'engine/cosync-core/src/crypto/session.rs' \
+            --timeout 60 -j 2
+
   build-linux:
     name: release build (linux)
     runs-on: ubuntu-latest
@@ -152,6 +214,10 @@ jobs:
           gradle assembleRelease -PcosyncVersionCode=$VERSION_CODE -PcosyncVersionName=$VERSION_NAME
           mkdir -p ../dist
           cp app/build/outputs/apk/release/*.apk ../dist/cosync-release.apk
+      - name: Lint Android
+        run: |
+          cd android
+          gradle lintRelease -PcosyncVersionCode=$VERSION_CODE -PcosyncVersionName=$VERSION_NAME
       - name: Verify Android APK is Signed
         run: |
           echo "==> Verifying APK signature..."

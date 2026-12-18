@@ -7,7 +7,8 @@ Pipeline CI dan template kolaborasi.
 ## Ownership
 
 - `workflows/ci.yml` - fmt/clippy/test (ubuntu + macos), release build,
-  Android APK, publikasi release pada tag `v*`.
+  Android APK + lint, fuzzing parser, audit dependensi, dan coverage/mutation
+  testing yang hanya berjalan pada `workflow_dispatch`.
 - `ISSUE_TEMPLATE/`, `pull_request_template.md`.
 
 ## Local Contracts

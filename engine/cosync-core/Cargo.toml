@@ -39,3 +39,6 @@ jni = ["dep:jni", "dep:tracing-subscriber"]
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+# Property based tests: random inputs against invariants, and arbitrary
+# bytes into the parsers to prove they never panic.
+proptest = "1"

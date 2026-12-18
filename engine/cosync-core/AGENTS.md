@@ -34,6 +34,10 @@ transport, device state, plugin, penyimpanan, dan FFI JNI.
 ## Work Guidance
 
 - Test unit di modul `#[cfg(test)]`; test lintas-instance di `tests/`.
+- Properti acak (round-trip, parser tidak panic, urutan sesi) ada di
+  `tests/properties.rs` dengan `proptest`.
+- Parser baru di jalur jaringan sebaiknya menambah target fuzzing di `fuzz/`
+  (`decode_frame`, `decode_body`, `parse_hello` sebagai contoh).
 - Setelah mengubah `ffi/mod.rs`, perbarui
   `android/app/src/main/java/com/cosync/android/CoSyncNative.kt`.
 - Field bebas di event string FFI (`|`-delimited) harus hex-encoded.
@@ -42,6 +46,8 @@ transport, device state, plugin, penyimpanan, dan FFI JNI.
 
 - `cargo test -p cosync-core`
 - `cargo clippy -p cosync-core --features jni --all-targets -- -D warnings`
+- `cd fuzz && cargo fuzz run decode_frame` (butuh nightly; CI menjalankannya
+  dengan batas waktu)
 
 ## Child DOX Index
 
