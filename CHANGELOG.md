@@ -10,12 +10,27 @@ Releases before `0.3.0` are listed on
 
 ## [Unreleased]
 
+## [0.3.10] - 2026-12-19
+
 ### Changed
 
 - Documentation was restructured and completed: a rewritten README, an
   updated normative protocol specification that matches the 0.3.x
   implementation, and new architecture, building, CLI, platforms and release
   guides, plus contributing, security and changelog documents.
+- The repository is organised by platform (`engine/`, `android/`, `macos/`,
+  `windows/`, `ios/`) and the DOX `AGENTS.md` hierarchy is in use.
+
+### Added
+
+- Automated bug hunting: property tests, fuzz targets, a dependency audit,
+  and on-demand coverage and mutation testing in CI; Android unit tests,
+  ktlint and detekt.
+
+### Fixed
+
+- Android: the pairing request dialog closes by itself when the request
+  expires on the node; the macOS menu drops it from the pending list too.
 
 ## [0.3.9] - 2026-12-17
 
@@ -102,7 +117,8 @@ Releases before `0.3.0` are listed on
 - macOS: `objc2` is only a dependency on macOS, and the manifest was repaired
   after the move.
 
-[Unreleased]: https://github.com/AldaniP/cosync/compare/v0.3.9...HEAD
+[Unreleased]: https://github.com/AldaniP/cosync/compare/v0.3.10...HEAD
+[0.3.10]: https://github.com/AldaniP/cosync/compare/v0.3.9...v0.3.10
 [0.3.9]: https://github.com/AldaniP/cosync/compare/v0.3.8...v0.3.9
 [0.3.8]: https://github.com/AldaniP/cosync/compare/v0.3.7...v0.3.8
 [0.3.7]: https://github.com/AldaniP/cosync/compare/v0.3.6...v0.3.7
