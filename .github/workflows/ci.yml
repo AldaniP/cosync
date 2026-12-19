@@ -73,6 +73,29 @@ jobs:
             cargo fuzz run "$target" -- -max_total_time=120 -rss_limit_mb=2048
           done
 
+  miri:
+    name: miri (undefined behaviour)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cosync-miri
+      - name: Run the pure tests under Miri
+        # rust-toolchain.toml pins stable; Miri needs the nightly toolchain.
+        env:
+          RUSTUP_TOOLCHAIN: nightly
+        run: |
+          # Only the tests without file or network access: Miri interprets
+          # the code and has shims for neither.
+          for filter in protocol:: crypto::session crypto::sas crypto::base32; do
+            echo "==> $filter"
+            cargo miri test -p cosync-core --lib "$filter"
+          done
+
   coverage:
     name: coverage (dispatch only)
     if: github.event_name == 'workflow_dispatch'
