@@ -10,6 +10,18 @@ Releases before `0.3.0` are listed on
 
 ## [Unreleased]
 
+## [0.3.11] - 2026-12-19
+
+### Added
+
+- Automated bug hunting grew: Miri for undefined behaviour, Paparazzi
+  screenshots of the five Android screens, and Robolectric tests for the
+  share receiver.
+
+### Changed
+
+- CI uses Gradle 8.7, which the Paparazzi plugin requires.
+
 ## [0.3.10] - 2026-12-19
 
 ### Changed
@@ -117,7 +129,8 @@ Releases before `0.3.0` are listed on
 - macOS: `objc2` is only a dependency on macOS, and the manifest was repaired
   after the move.
 
-[Unreleased]: https://github.com/AldaniP/cosync/compare/v0.3.10...HEAD
+[Unreleased]: https://github.com/AldaniP/cosync/compare/v0.3.11...HEAD
+[0.3.11]: https://github.com/AldaniP/cosync/compare/v0.3.10...v0.3.11
 [0.3.10]: https://github.com/AldaniP/cosync/compare/v0.3.9...v0.3.10
 [0.3.9]: https://github.com/AldaniP/cosync/compare/v0.3.8...v0.3.9
 [0.3.8]: https://github.com/AldaniP/cosync/compare/v0.3.7...v0.3.8
