@@ -77,6 +77,12 @@ android {
             jniLibs.srcDirs("src/main/jniLibs")
         }
     }
+
+    testOptions {
+        // Robolectric needs the merged resources and manifest to start an
+        // activity on the JVM.
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 dependencies {
@@ -88,4 +94,6 @@ dependencies {
     // Plain JVM tests for the logic that has no Android dependency (the
     // shared UI state and the version comparison).
     testImplementation("junit:junit:4.13.2")
+    // The Android framework on the JVM, for the screens that do not call JNI.
+    testImplementation("org.robolectric:robolectric:4.12.2")
 }
