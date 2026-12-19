@@ -182,6 +182,11 @@ pub enum NodeEvent {
         /// The packet type.
         packet_type: String,
     },
+    /// A pairing prompt expired unanswered, so the peer is no longer pending.
+    PairingExpired {
+        /// The peer whose prompt expired.
+        device_id: String,
+    },
     /// Something worth telling the user about.
     Notice(String),
     /// The devices that are connected or were paired, sent when the list
@@ -516,6 +521,29 @@ fn expire_silent_links(
     });
 
     dropped
+}
+
+/// Whether a pairing prompt created at `since` has waited too long.
+fn pending_expired(since: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(since) > PENDING_TIMEOUT
+}
+
+/// Drops the pairing prompts that waited too long and returns their devices.
+///
+/// The caller still has to tell the user interface: the prompt it shows would
+/// otherwise stay on screen for a peer that is gone.
+fn expire_pending(pending: &mut HashMap<String, PendingLink>, now: Instant) -> Vec<String> {
+    let expired: Vec<String> = pending
+        .iter()
+        .filter(|(_, entry)| pending_expired(entry.since, now))
+        .map(|(device_id, _)| device_id.clone())
+        .collect();
+
+    for device_id in &expired {
+        pending.remove(device_id);
+    }
+
+    expired
 }
 
 /// A relay session and the publisher it uses.
@@ -1332,14 +1360,12 @@ async fn run(
                 }
 
                 // A pairing prompt that nobody answered must not hold the
-                // link (and block the device) forever.
-                let expired: Vec<String> = pending
-                    .iter()
-                    .filter(|(_, entry)| entry.since.elapsed() > PENDING_TIMEOUT)
-                    .map(|(device_id, _)| device_id.clone())
-                    .collect();
-                for device_id in expired {
-                    pending.remove(&device_id);
+                // link (and block the device) forever. The interface is told
+                // as well, so the prompt it shows disappears with it.
+                for device_id in expire_pending(&mut pending, Instant::now()) {
+                    let _ = events_tx.send(NodeEvent::PairingExpired {
+                        device_id: device_id.clone(),
+                    });
                     let _ = events_tx.send(NodeEvent::Notice(format!(
                         "the pairing with {device_id} expired"
                     )));
@@ -1807,6 +1833,19 @@ mod tests {
         assert_eq!(dropped, vec!["silent".to_owned()]);
         assert!(links.contains_key("fresh"));
         assert!(!links.contains_key("silent"));
+    }
+
+    #[test]
+    fn a_pairing_prompt_expires_after_the_timeout() {
+        let now = Instant::now();
+
+        assert!(!pending_expired(now, now));
+        // Exactly at the limit it is still alive, one second later it is not.
+        assert!(!pending_expired(now, now + PENDING_TIMEOUT));
+        assert!(pending_expired(
+            now,
+            now + PENDING_TIMEOUT + Duration::from_secs(1)
+        ));
     }
 
     #[test]

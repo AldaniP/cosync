@@ -30,14 +30,15 @@ object CoSyncNative {
     /**
      * Polls the next pending event from the Rust core.
      * Returns empty string or delimited event string:
-     * - "CONNECTED|<deviceId>|<name>|<deviceType>"
+     * - "CONNECTED|<deviceId>|<hexName>|<deviceType>"
      * - "DISCONNECTED|<deviceId>"
      * - "PAIRING_NEEDED|<deviceId>|<code>"
-     * - "PAIRING_READY|<sas>|<peerName>|<peerId>"
+     * - "PAIRING_READY|<sas>|<hexPeerName>|<peerId>"
      * - "PAIRING_DONE|<peerId>|<peerName>"
      * - "PAIRING_FAILED|<error>"
      * - "PAIRED|<deviceId>"
-     * - "SHARE_RECEIVED|<kind>|<name>|<pathOrContent>|<size>"
+     * - "PAIRING_EXPIRED|<deviceId>"
+     * - "SHARE_RECEIVED|<kind>|<hexName>|<hexPathOrContent>|<size>"
      * - "SHARE_COMPLETED|<id>"
      * - "SHARE_FAILED|<id>|<error>"
      * - "NOTIFICATION_POSTED|<deviceId>|<hexId>|<pkg>|<app>|<hexTitle>|<hexText>|<timestamp>|<canReply>|<convTitle>"
@@ -51,7 +52,7 @@ object CoSyncNative {
      * - "FIND_MY_PHONE|<deviceId>"
      * - "PING|<deviceId>|<message>"
      * - "MEDIA_COMMAND|<deviceId>|<command>"
-     * - "MEDIA_INFO|<deviceId>|<title>|<artist>|<playing>|<position>"
+     * - "MEDIA_INFO|<deviceId>|<hexTitle>|<hexArtist>|<playing>|<position>"
      * - "NOTICE|<message>"
      */
     external fun nativePollEvent(): String

@@ -830,6 +830,9 @@ pub extern "system" fn Java_com_cosync_android_CoSyncNative_nativePollEvent<'cal
                         NodeEvent::Paired { device_id } => {
                             format!("PAIRED|{device_id}")
                         }
+                        NodeEvent::PairingExpired { device_id } => {
+                            format!("PAIRING_EXPIRED|{device_id}")
+                        }
                         NodeEvent::Notice(notice) => {
                             format!("NOTICE|{notice}")
                         }

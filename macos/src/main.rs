@@ -451,6 +451,10 @@ async fn node_main(mut actions: tokio::sync::mpsc::UnboundedReceiver<Action>) ->
                     NodeEvent::PeerDisconnected { device_id } => {
                         pending_pairings.retain(|(id, _)| id != &device_id);
                     }
+                    NodeEvent::PairingExpired { device_id } => {
+                        // The prompt is gone on the node, so it goes here too.
+                        pending_pairings.retain(|(id, _)| id != &device_id);
+                    }
                     NodeEvent::DeviceList(list) => {
                         devices = list;
                     }

@@ -690,6 +690,12 @@ class CoSyncService : Service() {
                 updateNotification("Device paired successfully")
             }
 
+            "PAIRING_EXPIRED" -> {
+                // The node dropped the prompt, so the dialog goes too.
+                CoSyncStatus.pairingResolved()
+                CoSyncStatus.note("Pairing request expired")
+            }
+
             "SHARE_RECEIVED" -> {
                 val kind = parts.getOrNull(1) ?: "file"
                 // Name and payload are hex encoded: both are free text.

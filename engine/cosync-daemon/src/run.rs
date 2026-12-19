@@ -276,6 +276,9 @@ pub async fn run(options: Options) -> Result<()> {
                     NodeEvent::Paired { device_id } => {
                         println!("paired with {device_id}");
                     }
+                    NodeEvent::PairingExpired { device_id } => {
+                        println!("the pairing with {device_id} expired");
+                    }
                     NodeEvent::DeviceList(devices) => {
                 if devices.is_empty() {
                     println!("devices: none yet");
