@@ -48,6 +48,9 @@ updater, dan UI.
 - Unit test JVM untuk logika tanpa Android ada di
   `app/src/test/java/com/cosync/android/` (JUnit; Robolectric belum perlu
   selama tidak ada panggilan framework Android).
+- Screenshot kelima layar dirender di JVM oleh Paparazzi
+  (`ScreenshotTest.kt`, ikut `testDebugUnitTest`); hasilnya di
+  `app/build/reports/paparazzi/images`.
 - `adb install -r` ke perangkat setelah APK rilis tersedia.
 
 ## Child DOX Index

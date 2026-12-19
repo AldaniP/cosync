@@ -7,7 +7,7 @@
 | Rust (stable) | 1.85 or newer | Everything |
 | Cargo | bundled with Rust | Everything |
 | Xcode command line tools | current | `codesign`, `ditto`, `PlistBuddy` on macOS |
-| Android SDK + NDK | SDK 34, NDK r27c, Java 17, Gradle 8.5 | The APK; CI only on small machines |
+| Android SDK + NDK | SDK 34, NDK r27c, Java 17, Gradle 8.7 | The APK; CI only on small machines |
 
 `rust-toolchain.toml` pins the stable channel with the minimal profile plus
 `rustfmt` and `clippy`, so `rustup` installs exactly what the project needs.

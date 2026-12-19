@@ -11,7 +11,7 @@ intents, media sessions, device admin) and talks to the core through JNI.
 |---|---|
 | Android SDK | 34 (compile/target), minSdk 26 |
 | Android NDK | r27c |
-| Gradle | 8.5 |
+| Gradle | 8.7 |
 | Java | 17 |
 | ABI | arm64-v8a only |
 
