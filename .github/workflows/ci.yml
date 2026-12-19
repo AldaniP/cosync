@@ -198,7 +198,9 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
         with:
-          gradle-version: '8.5'
+          # Paparazzi brings a newer AGP onto the classpath, and that one
+          # needs Gradle 8.6 or later.
+          gradle-version: '8.7'
       - name: Set up the release signing key
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
