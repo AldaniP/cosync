@@ -1,0 +1,21 @@
+[package]
+name = "cosync-windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Native Win32 tray application for CoSync on Windows"
+
+[[bin]]
+name = "cosync-windows"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+cosync-core.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+windows-sys.workspace = true

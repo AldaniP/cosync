@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15-intel]
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
 
     steps:
       - uses: actions/checkout@v4
@@ -168,6 +168,33 @@ jobs:
       - name: Report binary size
         run: ls -lh target/release/cosync target/release/cosync-macos dist/cosync-macos.zip
 
+  build-windows:
+    name: release build (windows x86_64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cosync
+      - run: cargo build -p cosync-windows --release
+      - name: Copy executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/cosync-windows.exe dist/cosync-windows.exe
+      - name: Upload Windows executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: cosync-windows-exe
+          path: dist/cosync-windows.exe
+          if-no-files-found: error
+      - name: Report binary size
+        shell: pwsh
+        run: |
+          Get-Item target/release/cosync.exe, target/release/cosync-windows.exe |
+            Select-Object Name, Length | Format-Table -AutoSize
+
   # The Android shell needs the NDK and the Android SDK, which is several
   # gigabytes. Offloading Android build to CI keeps the local development machine free.
   android:
@@ -297,7 +324,7 @@ jobs:
 
   release:
     name: publish github release
-    needs: [build-linux, build-macos, android]
+    needs: [build-linux, build-macos, build-windows, android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -314,11 +341,17 @@ jobs:
         with:
           name: cosync-macos-zip
           path: dist
+      - name: Download Windows executable
+        uses: actions/download-artifact@v4
+        with:
+          name: cosync-windows-exe
+          path: dist
       - name: Generate release checksums
         run: |
           cd dist
           shasum -a 256 cosync-release.apk | awk '{print $1}' > cosync-release.apk.sha256
           shasum -a 256 cosync-macos.zip | awk '{print $1}' > cosync-macos.zip.sha256
+          shasum -a 256 cosync-windows.exe | awk '{print $1}' > cosync-windows.exe.sha256
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -327,4 +360,6 @@ jobs:
             dist/cosync-release.apk.sha256
             dist/cosync-macos.zip
             dist/cosync-macos.zip.sha256
+            dist/cosync-windows.exe
+            dist/cosync-windows.exe.sha256
           generate_release_notes: true

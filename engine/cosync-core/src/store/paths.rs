@@ -5,6 +5,7 @@
 //! | Platform | Directory |
 //! |---|---|
 //! | macOS | `~/Library/Application Support/cosync` |
+//! | Windows | `%LOCALAPPDATA%\cosync` |
 //! | other | `~/.local/share/cosync` |
 //!
 //! The Android shell points this at the app's private storage directory
@@ -30,12 +31,20 @@ pub fn data_dir() -> Result<PathBuf> {
         }
     }
 
+    if cfg!(target_os = "windows") {
+        if let Some(base) = env_path("LOCALAPPDATA") {
+            return Ok(base.join("cosync"));
+        }
+    }
+
     let home = home_dir().ok_or(StoreError::NoHomeDirectory)?;
 
     Ok(if cfg!(target_os = "macos") {
         home.join("Library")
             .join("Application Support")
             .join("cosync")
+    } else if cfg!(target_os = "windows") {
+        home.join("AppData").join("Local").join("cosync")
     } else {
         home.join(".local").join("share").join("cosync")
     })
@@ -60,7 +69,22 @@ pub fn trust_store_path() -> Result<PathBuf> {
 }
 
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
+    let primary = if cfg!(target_os = "windows") {
+        "USERPROFILE"
+    } else {
+        "HOME"
+    };
+    let secondary = if cfg!(target_os = "windows") {
+        "HOME"
+    } else {
+        "USERPROFILE"
+    };
+
+    env_path(primary).or_else(|| env_path(secondary))
+}
+
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
 }

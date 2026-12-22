@@ -33,15 +33,17 @@ Everything that speaks the protocol lives in `cosync-core`. The platform
 crates never encode a frame, derive a key or decide whether a peer is trusted;
 they display state, collect local events (clipboard, notifications, input) and
 perform platform actions. That split is what lets the same protocol run in a
-menu bar app, an Android service and a CLI on three operating systems.
+menu bar app, a Windows tray app, an Android service and a CLI on three
+operating systems.
 
 ## 2. Workspace layout
 
 | Path | Crate / content | Responsibility |
 |---|---|---|
 | `engine/cosync-core` | library (`lib` + `cdylib`) | Protocol, crypto, transports, device state, plugins, storage, JNI |
-| `engine/cosync-daemon` | binary `cosync` | Headless node, CLI, pairing, file send over IPC |
+| `engine/cosync-daemon` | binary `cosync` | Headless node, CLI, pairing, file send over IPC (Unix) |
 | `macos` | binary `cosync-macos` | Native menu bar app for macOS |
+| `windows/cosync-windows` | binary `cosync-windows` | Native Win32 tray app for Windows |
 | `android/` | Gradle project | Kotlin shell around `libcosync_core.so` |
 | `proto/SPEC.md` | document | Normative wire protocol |
 | `scripts/` | shell | Packaging and end-to-end demos |
@@ -238,6 +240,19 @@ accessory app (no Dock icon). Modules:
 Notifications use `UNUserNotificationCenter`, with an `osascript` fallback
 when the binary runs outside a signed bundle.
 
+### Windows (`windows/cosync-windows`)
+
+A native Win32 process: a hidden window on the main thread owns a tray icon
+and popup menu (`Shell_NotifyIconW` + `TrackPopupMenu`), and the node runs on
+a background thread with its own Tokio runtime. Actions go from the menu to
+the node over a channel; dialogs and the file picker are posted back to the
+UI thread through a `WM_APP` task queue. The shell uses `windows-sys` only.
+
+MVP plugins registered in the Windows shell: clipboard (Win32
+`CF_UNICODETEXT` + `GetClipboardSequenceNumber`), share, notification and
+ping. Incoming events appear as tray balloon notifications; incoming text and
+URLs are copied to the clipboard; files land in `Downloads\cosystem`.
+
 ### Android (`android/`)
 
 A thin Kotlin shell; all protocol work happens in `libcosync_core.so` through
@@ -284,20 +299,22 @@ The full threat model and reporting process are in [`SECURITY.md`](../SECURITY.m
 * **End-to-end demos** (`scripts/`) run two real nodes: LAN pairing, relay
   failover, file sharing with checksum verification, remote pairing,
   management (forget a device) and relay restart recovery.
-* **CI** runs `fmt`, `clippy -D warnings` and the test suite on Linux and
-  macOS, builds the macOS bundle and the Android APK, and publishes a release
-  on every `v*` tag.
+* **CI** runs `fmt`, `clippy -D warnings` and the test suite on Linux, macOS
+  and Windows, builds the macOS bundle, the Windows executable and the
+  Android APK, and publishes a release on every `v*` tag.
 
 See [`BUILDING.md`](BUILDING.md) for the commands and [`CONTRIBUTING.md`](../CONTRIBUTING.md)
 for the review expectations.
 
 ## 9. Design decisions
 
-* **No web view.** The UI is native on both platforms. This keeps the binary
+* **No web view.** The UI is native on every platform. This keeps the binary
   small, the memory use low and the dependency tree short.
-* **AppKit instead of `tray-icon`/`muda`.** The latter drags in a windowing
-  toolkit and the Linux/Windows bindings: hundreds of megabytes of build cache
-  for one icon. Drawing `NSStatusItem` directly costs a few hundred lines.
+* **AppKit/Win32 instead of `tray-icon`/`muda`.** The latter drags in a
+  windowing toolkit and the Linux/Windows bindings: hundreds of megabytes of
+  build cache for one icon. Drawing `NSStatusItem` directly costs a few
+  hundred lines; the Windows tray uses the handful of Win32 calls it needs
+  through `windows-sys`.
 * **Public brokers, no backend.** There is no CoSync server to operate. The
   brokers route sealed frames on blinded topics; a user who wants their own
   broker can point the build at it.

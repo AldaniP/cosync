@@ -1,11 +1,12 @@
 # CoSync
 
-Cross-network device sync for macOS and Android: **clipboard**, **file and
-text sharing**, **notifications**, **media control** and **remote input**.
+Cross-network device sync for macOS, Android and Windows: **clipboard**,
+**file and text sharing**, **notifications**, **media control** and **remote
+input**.
 
 ```
 macOS (menu bar)  <----  E2E encrypted session  ---->  Android (Kotlin shell)
-                          via LAN TCP  or  WAN relay
+Windows (tray)    <----         via LAN TCP or WAN relay        (and iOS soon)
 ```
 
 CoSync keeps working when the two devices are not on the same network. It
@@ -29,7 +30,8 @@ relay, without ever letting the relay read the traffic.
 Received files land in `Downloads/cosystem` on both platforms.
 
 Platforms: macOS 11+ (menu bar app), Android 8.0+ arm64-v8a (Kotlin shell),
-and a headless `cosync` daemon that runs on macOS and Linux.
+Windows 10/11 x86_64 (native Win32 tray app), and a headless `cosync` daemon
+that runs on macOS, Linux and Windows.
 
 The 0.3.x line implements every feature in the table; the wire protocol is
 version 1. See [`CHANGELOG.md`](CHANGELOG.md) for the release history.
@@ -38,8 +40,9 @@ version 1. See [`CHANGELOG.md`](CHANGELOG.md) for the release history.
 
 * **Rust core, no web view.** `cosync-core` holds the protocol,
   cryptography, transports and plugins. The macOS app is a native menu bar
-  process drawn with AppKit; the Android app is a thin Kotlin shell around the
-  same core compiled as a `cdylib` and called over JNI. There is no Electron,
+  process drawn with AppKit; the Windows app is a native tray app built
+  directly on Win32; the Android app is a thin Kotlin shell around the same
+  core compiled as a `cdylib` and called over JNI. There is no Electron,
   Tauri, Node.js or WebView anywhere.
 * **LAN first, never LAN only.** Peers find each other by UDP broadcast on
   port `17416` (plus a last-known-address cache), then talk over direct TCP.
@@ -68,6 +71,8 @@ Download the latest release from
   *right click → Open*.
 * **Android** - `cosync-release.apk` (arm64-v8a, Android 8.0+). Allow
   installing apps from your file manager when asked.
+* **Windows** - `cosync-windows.exe` (x86_64). Run it; it lives in the
+  notification area with no main window.
 
 Pair the two devices with the code shown by either app, then use them.
 
@@ -97,7 +102,7 @@ cargo run -p cosync-daemon -- --help
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Crates, modules, runtime model, data flows |
 | [`docs/BUILDING.md`](docs/BUILDING.md) | Prerequisites, build targets, packaging, troubleshooting |
 | [`docs/CLI.md`](docs/CLI.md) | The `cosync` command line in full |
-| [`docs/PLATFORMS.md`](docs/PLATFORMS.md) | macOS, Android and headless setup, permissions, updates |
+| [`docs/PLATFORMS.md`](docs/PLATFORMS.md) | macOS, Android, Windows and headless setup, permissions, updates |
 | [`docs/RELEASING.md`](docs/RELEASING.md) | Versioning, CI release pipeline, signing |
 | [`proto/SPEC.md`](proto/SPEC.md) | Normative wire protocol specification |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to build, test and submit a change |

@@ -70,7 +70,8 @@ download-apk: ## Download the compiled release APK directly from GitHub Actions 
 
 sizes: ## Report binary sizes and the size of the build cache
 	@echo "== binaries =="
-	@ls -lh $(TARGET_DIR)/release/cosync $(TARGET_DIR)/release/cosync-macos 2>/dev/null \
+	@ls -lh $(TARGET_DIR)/release/cosync $(TARGET_DIR)/release/cosync-macos \
+		$(TARGET_DIR)/release/cosync-windows.exe 2>/dev/null \
 		|| echo "(release binaries not built yet)"
 	@echo
 	@echo "== build cache =="

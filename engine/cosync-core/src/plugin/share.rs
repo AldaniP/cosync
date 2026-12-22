@@ -787,7 +787,12 @@ pub fn default_download_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("COSYNC_DOWNLOAD_DIR") {
         return PathBuf::from(dir);
     }
-    if let Ok(home) = std::env::var("HOME") {
+    let home = if cfg!(target_os = "windows") {
+        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+    } else {
+        std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+    };
+    if let Some(home) = home {
         return PathBuf::from(home).join("Downloads").join(DOWNLOAD_FOLDER);
     }
     PathBuf::from("downloads")

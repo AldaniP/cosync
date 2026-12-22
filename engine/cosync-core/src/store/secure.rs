@@ -12,7 +12,10 @@
 
 use std::fs;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 
 use crate::store::error::{Result, StoreError};
@@ -39,7 +42,9 @@ pub fn ensure_dir(path: &Path) -> Result<()> {
     })?;
 
     // `create_dir_all` honours the process umask, so the mode is set
-    // explicitly afterwards.
+    // explicitly afterwards. On Windows the data directory lives under the
+    // user's profile and inherits its restricted ACL.
+    #[cfg(unix)]
     fs::set_permissions(path, fs::Permissions::from_mode(DIR_MODE)).map_err(|source| {
         StoreError::Io {
             path: path.display().to_string(),
@@ -63,16 +68,16 @@ pub fn write_secret(path: &Path, contents: &[u8]) -> Result<()> {
     let temporary = path.with_extension("tmp");
 
     {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(SECRET_MODE)
-            .open(&temporary)
-            .map_err(|source| StoreError::Io {
-                path: temporary.display().to_string(),
-                source,
-            })?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+
+        #[cfg(unix)]
+        options.mode(SECRET_MODE);
+
+        let mut file = options.open(&temporary).map_err(|source| StoreError::Io {
+            path: temporary.display().to_string(),
+            source,
+        })?;
 
         file.write_all(contents).map_err(|source| StoreError::Io {
             path: temporary.display().to_string(),
@@ -96,7 +101,7 @@ pub fn write_secret(path: &Path, contents: &[u8]) -> Result<()> {
 /// An exclusive lock on a data file, released when it is dropped.
 #[derive(Debug)]
 pub struct FileLock {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     _file: fs::File,
 }
 
@@ -144,12 +149,42 @@ pub fn lock(path: &Path) -> Result<FileLock> {
     Ok(FileLock { _file: file })
 }
 
-/// Takes an exclusive lock, or nothing where the platform has no `flock`.
+/// Takes an exclusive lock on Windows.
+///
+/// The lock file is opened with a share mode of zero, so the next process
+/// trying to open it gets a sharing violation until this guard is dropped.
+///
+/// # Errors
+///
+/// Returns an error when the lock file cannot be opened or is already locked.
+#[cfg(windows)]
+pub fn lock(path: &Path) -> Result<FileLock> {
+    if let Some(parent) = path.parent() {
+        ensure_dir(parent)?;
+    }
+
+    let lock_path = path.with_extension("lock");
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .share_mode(0)
+        .open(&lock_path)
+        .map_err(|source| StoreError::Io {
+            path: lock_path.display().to_string(),
+            source,
+        })?;
+
+    Ok(FileLock { _file: file })
+}
+
+/// Takes an exclusive lock, or nothing where the platform has no file lock.
 ///
 /// # Errors
 ///
 /// Never fails on these platforms.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub fn lock(_path: &Path) -> Result<FileLock> {
     Ok(FileLock {})
 }
@@ -192,6 +227,7 @@ mod tests {
         dir
     }
 
+    #[cfg(unix)]
     #[test]
     fn secrets_are_written_with_restrictive_permissions() {
         let dir = temp_dir("perms");
@@ -202,6 +238,21 @@ mod tests {
         let mode = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
         assert_eq!(mode, SECRET_MODE, "the file must not be readable by others");
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_file_lock_is_exclusive_on_windows() {
+        let dir = temp_dir("lock");
+        let path = dir.join("trust.store");
+
+        let first = lock(&path).expect("first lock");
+        assert!(lock(&path).is_err(), "a second lock must be refused");
+        drop(first);
+
+        // Once the guard is gone the lock can be taken again.
+        let _second = lock(&path).expect("lock is released on drop");
         let _ = fs::remove_dir_all(&dir);
     }
 

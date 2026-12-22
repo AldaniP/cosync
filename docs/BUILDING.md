@@ -7,6 +7,7 @@
 | Rust (stable) | 1.85 or newer | Everything |
 | Cargo | bundled with Rust | Everything |
 | Xcode command line tools | current | `codesign`, `ditto`, `PlistBuddy` on macOS |
+| Visual Studio Build Tools | 2022, C++ workload | MSVC linker for the Windows tray app and Windows tests |
 | Android SDK + NDK | SDK 34, NDK r27c, Java 17, Gradle 8.7 | The APK; CI only on small machines |
 
 `rust-toolchain.toml` pins the stable channel with the minimal profile plus
@@ -20,9 +21,9 @@ build is frugal by design:
 * `.cargo/config.toml` disables incremental compilation.
 * The root `Cargo.toml` sets `debug = 0`, size-optimised dependencies and
   `lto` in release.
-* `make fetch` fetches dependencies **for the host target only**. A plain
-  `cargo fetch` downloads the Windows crates and other targets nobody builds
-  here.
+* `make fetch` fetches dependencies **for the target configured in
+  `.cargo/config.toml`**. A plain `cargo fetch` downloads crates for other
+  platforms too.
 
 Keep `target/` under a few hundred megabytes, and do not build Android locally
 unless you have gigabytes to spare. `make sizes` reports the current binary
@@ -103,6 +104,20 @@ attribute yourself.
 
 The icon is generated from `scripts/make-icons.py` into
 `macos/Resources/AppIcon.icns`; the bundle script only copies it.
+
+## Windows executable
+
+On Windows with the Visual Studio C++ Build Tools installed:
+
+```powershell
+cargo build -p cosync-windows --release
+.\target\release\cosync-windows.exe
+```
+
+The result is a single `cosync-windows.exe` in the notification area. The
+crate builds as a stub on other platforms, so the workspace still compiles
+everywhere. CI runs the workspace tests on `windows-latest` and publishes
+`cosync-windows.exe` with tagged releases.
 
 ## Demos
 

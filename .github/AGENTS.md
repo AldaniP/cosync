@@ -6,10 +6,10 @@ Pipeline CI dan template kolaborasi.
 
 ## Ownership
 
-- `workflows/ci.yml` - fmt/clippy/test (ubuntu + macos), release build,
-  Android APK + lint + unit test + ktlint/detekt + Paparazzi, fuzzing parser,
-  Miri, audit dependensi, dan coverage/mutation testing yang hanya berjalan
-  pada `workflow_dispatch`.
+- `workflows/ci.yml` - fmt/clippy/test (ubuntu + macos + windows), release
+  build (linux, macos, windows), Android APK + lint + unit test +
+  ktlint/detekt + Paparazzi, fuzzing parser, Miri, audit dependensi, dan
+  coverage/mutation testing yang hanya berjalan pada `workflow_dispatch`.
 - `ISSUE_TEMPLATE/`, `pull_request_template.md`.
 
 ## Local Contracts
