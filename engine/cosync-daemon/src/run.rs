@@ -74,58 +74,63 @@ pub async fn run(options: Options) -> Result<()> {
         .take_events()
         .expect("the node always hands out its events");
 
-    // Bind Unix domain socket for IPC (`cosync send`) with atomic lockfile guard
-    let run_dir = identity_path()?.parent().unwrap().to_path_buf();
-    let lock_path = run_dir.join("cosync.lock");
-    let sock_path = run_dir.join("cosync.sock");
-
-    let lock_file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&lock_path)?;
-
+    // Bind the Unix domain socket for IPC (`cosync send`) with an atomic
+    // lockfile guard. Windows has no Unix sockets; the tray app owns the node
+    // directly and does not need daemon IPC.
     #[cfg(unix)]
-    {
-        use std::os::unix::io::AsRawFd;
-        let ret = unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        if ret != 0 {
-            let err = std::io::Error::last_os_error();
-            if err.raw_os_error() == Some(libc::EWOULDBLOCK)
-                || err.raw_os_error() == Some(libc::EAGAIN)
-            {
-                anyhow::bail!(
-                    "another cosync daemon is already running (locked {})",
-                    lock_path.display()
-                );
+    let (listener, _cleanup) = {
+        let run_dir = identity_path()?.parent().unwrap().to_path_buf();
+        let lock_path = run_dir.join("cosync.lock");
+        let sock_path = run_dir.join("cosync.sock");
+
+        let lock_file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)?;
+
+        {
+            use std::os::unix::io::AsRawFd;
+            let ret = unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+            if ret != 0 {
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() == Some(libc::EWOULDBLOCK)
+                    || err.raw_os_error() == Some(libc::EAGAIN)
+                {
+                    anyhow::bail!(
+                        "another cosync daemon is already running (locked {})",
+                        lock_path.display()
+                    );
+                }
+                return Err(err.into());
             }
-            return Err(err.into());
         }
-    }
 
-    // Only the socket is removed on exit. The lock file stays: unlinking it
-    // while the flock is still held lets a daemon that starts in between
-    // create a new inode and run next to this one. The flock is released when
-    // the file is closed.
-    struct DaemonCleanup(PathBuf, #[allow(dead_code)] std::fs::File);
-    impl Drop for DaemonCleanup {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
+        // Only the socket is removed on exit. The lock file stays: unlinking
+        // it while the flock is still held lets a daemon that starts in
+        // between create a new inode and run next to this one. The flock is
+        // released when the file is closed.
+        struct DaemonCleanup(PathBuf, #[allow(dead_code)] std::fs::File);
+        impl Drop for DaemonCleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
         }
-    }
-    // Declared before the listener, so it is dropped after it (locals drop in
-    // reverse order) and the socket file is gone only once nothing listens on
-    // it any more.
-    let _cleanup = DaemonCleanup(sock_path.clone(), lock_file);
 
-    let _ = std::fs::remove_file(&sock_path);
-    let listener = tokio::net::UnixListener::bind(&sock_path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600))?;
-    }
+        // Declared before the listener, so it is dropped after it (locals
+        // drop in reverse order) and the socket file is gone only once
+        // nothing listens on it any more.
+        let cleanup = DaemonCleanup(sock_path.clone(), lock_file);
+
+        let _ = std::fs::remove_file(&sock_path);
+        let listener = tokio::net::UnixListener::bind(&sock_path)?;
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600))?;
+        }
+        (listener, cleanup)
+    };
 
     println!("cosync node {}", identity.device_id());
     println!("  name      {}", options.name);
@@ -137,7 +142,10 @@ pub async fn run(options: Options) -> Result<()> {
     }
     println!();
 
+    #[cfg(unix)]
     let plugin_sender = node.plugin_sender();
+    #[cfg(unix)]
+    tokio::spawn(serve_ipc(listener, plugin_sender.clone(), share.clone()));
     let (pairing_tx, mut pairing_rx) = tokio::sync::mpsc::channel::<(String, bool)>(4);
     let mut share_rx_active = true;
 
@@ -171,55 +179,6 @@ pub async fn run(options: Options) -> Result<()> {
 
     loop {
         tokio::select! {
-            res = listener.accept() => {
-                match res {
-                    Ok((mut stream, _)) => {
-                        let sender = plugin_sender.clone();
-                        let share_clone = share.clone();
-                        tokio::spawn(async move {
-                            use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-                            let (read_half, mut write_half) = stream.split();
-                            let mut lines = BufReader::new(read_half).lines();
-                            // A client that connects and never sends a line
-                            // must not hold this task forever.
-                            let line = match tokio::time::timeout(
-                                std::time::Duration::from_secs(10),
-                                lines.next_line(),
-                            )
-                            .await
-                            {
-                                Ok(Ok(Some(line))) => line,
-                                _ => return,
-                            };
-                            {
-                                let line = line
-                                    .strip_suffix("\r\n")
-                                    .or_else(|| line.strip_suffix('\n'))
-                                    .unwrap_or(&line);
-                                let parts: Vec<&str> = line.splitn(3, ' ').collect();
-                                if parts.len() == 3 && parts[0] == "SEND" {
-                                    let target = parts[1];
-                                    let file_path = PathBuf::from(parts[2]);
-                                    match share_clone.send_file(&sender, target, &file_path).await {
-                                        Ok(id) => {
-                                            let _ = write_half.write_all(format!("OK {id}\n").as_bytes()).await;
-                                        }
-                                        Err(e) => {
-                                            let _ = write_half.write_all(format!("ERROR {e}\n").as_bytes()).await;
-                                        }
-                                    }
-                                } else {
-                                    let _ = write_half.write_all(b"ERROR invalid command\n").await;
-                                }
-                            }
-                        });
-                    }
-                    Err(e) => {
-                        tracing::warn!("failed to accept IPC connection: {e}");
-                    }
-                }
-            }
-
             share_res = share_rx.recv(), if share_rx_active => {
                 match share_res {
                     Ok(share_event) => match share_event {
@@ -309,8 +268,65 @@ pub async fn run(options: Options) -> Result<()> {
         }
     }
 
-    let _ = std::fs::remove_file(&sock_path);
     Ok(())
+}
+
+/// Serves the one-line `SEND <device> <path>` IPC protocol over the Unix
+/// socket. Each connection is handled in its own task.
+#[cfg(unix)]
+async fn serve_ipc(
+    listener: tokio::net::UnixListener,
+    sender: cosync_core::plugin::PluginSender,
+    share: SharePlugin,
+) {
+    loop {
+        match listener.accept().await {
+            Ok((mut stream, _)) => {
+                let sender = sender.clone();
+                let share_clone = share.clone();
+                tokio::spawn(async move {
+                    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+                    let (read_half, mut write_half) = stream.split();
+                    let mut lines = BufReader::new(read_half).lines();
+                    // A client that connects and never sends a line must not
+                    // hold this task forever.
+                    let line = match tokio::time::timeout(
+                        std::time::Duration::from_secs(10),
+                        lines.next_line(),
+                    )
+                    .await
+                    {
+                        Ok(Ok(Some(line))) => line,
+                        _ => return,
+                    };
+                    let line = line
+                        .strip_suffix("\r\n")
+                        .or_else(|| line.strip_suffix('\n'))
+                        .unwrap_or(&line);
+                    let parts: Vec<&str> = line.splitn(3, ' ').collect();
+                    if parts.len() == 3 && parts[0] == "SEND" {
+                        let target = parts[1];
+                        let file_path = PathBuf::from(parts[2]);
+                        match share_clone.send_file(&sender, target, &file_path).await {
+                            Ok(id) => {
+                                let _ = write_half.write_all(format!("OK {id}\n").as_bytes()).await;
+                            }
+                            Err(e) => {
+                                let _ = write_half
+                                    .write_all(format!("ERROR {e}\n").as_bytes())
+                                    .await;
+                            }
+                        }
+                    } else {
+                        let _ = write_half.write_all(b"ERROR invalid command\n").await;
+                    }
+                });
+            }
+            Err(e) => {
+                tracing::warn!("failed to accept IPC connection: {e}");
+            }
+        }
+    }
 }
 
 /// Reads stdin lines on a dedicated thread and forwards them.

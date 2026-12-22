@@ -107,23 +107,32 @@ fn init_logging() {
 fn host_name() -> String {
     // `HOSTNAME` is a shell variable and is usually not exported, so the
     // system name is asked for first.
-    let mut buffer = [0u8; 256];
-    // SAFETY: the buffer is valid for the length that is passed.
-    let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
-    if result == 0 {
-        let end = buffer
-            .iter()
-            .position(|byte| *byte == 0)
-            .unwrap_or(buffer.len());
-        if let Ok(name) = std::str::from_utf8(&buffer[..end]) {
-            let name = name.trim_end_matches(".local");
-            if !name.is_empty() {
-                return name.to_owned();
+    #[cfg(unix)]
+    {
+        let mut buffer = [0u8; 256];
+        // SAFETY: the buffer is valid for the length that is passed.
+        let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
+        if result == 0 {
+            let end = buffer
+                .iter()
+                .position(|byte| *byte == 0)
+                .unwrap_or(buffer.len());
+            if let Ok(name) = std::str::from_utf8(&buffer[..end]) {
+                let name = name.trim_end_matches(".local");
+                if !name.is_empty() {
+                    return name.to_owned();
+                }
             }
         }
     }
 
-    std::env::var("HOSTNAME")
+    // On Windows the machine name is exported as `COMPUTERNAME`.
+    let env_name = if cfg!(target_os = "windows") {
+        "COMPUTERNAME"
+    } else {
+        "HOSTNAME"
+    };
+    std::env::var(env_name)
         .ok()
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "CoSync".to_owned())
@@ -333,6 +342,7 @@ fn hex_decode(hex: &str) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+#[cfg(unix)]
 async fn cmd_send(target: &str, path: &str) -> Result<()> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let sock_path = cosync_core::store::identity_path()?
@@ -379,4 +389,9 @@ async fn cmd_send(target: &str, path: &str) -> Result<()> {
     } else {
         bail!("unexpected response from daemon: {response}")
     }
+}
+
+#[cfg(not(unix))]
+async fn cmd_send(_target: &str, _path: &str) -> Result<()> {
+    bail!("`cosync send` uses the Unix daemon socket and is not available on Windows yet")
 }

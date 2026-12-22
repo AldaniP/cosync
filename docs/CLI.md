@@ -71,6 +71,9 @@ cosync run --name "Home server" --port 47000 \
 
 ## `cosync send`
 
+> Unix only: the daemon IPC socket does not exist on Windows, so the Windows
+> tray app sends files from its menu instead.
+
 ```sh
 cosync send <DEVICE_ID> <FILE_PATH>
 ```

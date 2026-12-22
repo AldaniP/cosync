@@ -4,6 +4,7 @@ members = [
     "engine/cosync-core",
     "engine/cosync-daemon",
     "macos",
+    "windows/cosync-windows",
 ]
 
 [workspace.package]
@@ -86,6 +87,20 @@ webpki-roots = "1"
 # Networking helpers (kept deliberately tiny).
 if-addrs = "0.13"
 socket2 = "0.6"
+
+# Native Win32 APIs for the Windows tray shell. Feature-gated per module so
+# only the handful of calls the tray and clipboard need are compiled.
+windows-sys = { version = "0.61", default-features = false, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 # --- Disk-saving profiles (see AGENTS.md section 2) -------------------------
 # The dev machine has very little free space, so `target/` must stay small:

@@ -10,6 +10,22 @@ Releases before `0.3.0` are listed on
 
 ## [Unreleased]
 
+### Added
+
+- Native Windows tray application (`windows/cosync-windows`, Win32 via
+  `windows-sys`): pairing with code, clipboard sync, file/text/URL sharing,
+  ping and local balloon notifications for incoming events. The thin shell
+  reuses the shared engine and plugins with no Tauri, Electron or WebView.
+
+### Changed
+
+- `cosync-core` and `cosync-daemon` build and run on Windows: data directory
+  under `%LOCALAPPDATA%\cosync`, exclusive file lock without `flock`, Windows
+  host name and home directories, Unix-only daemon IPC gated behind
+  `cfg(unix)`.
+- CI tests the workspace on `windows-latest` and publishes
+  `cosync-windows.exe` with tagged releases.
+
 ## [0.3.11] - 2026-12-19
 
 ### Added

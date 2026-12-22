@@ -1,14 +1,15 @@
 # Platforms and usage
 
-CoSync runs in three shapes:
+CoSync runs in four shapes:
 
 | Shape | Platform | Entry point |
 |---|---|---|
 | Menu bar app | macOS 11+ | `CoSync.app` (`cosync-macos`) |
+| Tray app | Windows 10/11 x86_64 | `cosync-windows.exe` |
 | Phone app | Android 8.0+ (arm64-v8a) | `cosync-release.apk` |
-| Headless node | macOS, Linux | `cosync` (`cosync-daemon`) |
+| Headless node | macOS, Linux, Windows | `cosync` (`cosync-daemon`) |
 
-All three speak the same protocol and can pair with each other.
+All of them speak the same protocol and can pair with each other.
 
 ## Installing
 
@@ -34,6 +35,15 @@ Apple Silicon produces a native arm64 binary.
 The APK is built for arm64-v8a only. It runs on essentially every phone made
 since 2018; emulators with another ABI cannot install it.
 
+### Windows
+
+1. Download `cosync-windows.exe` from the release page.
+2. Run it. It lives in the notification area (tray) and has no main window.
+3. Right-click or left-click the tray icon to open the menu.
+
+The Windows build needs the Microsoft Visual C++ runtime, which is already
+present on up-to-date Windows 10/11 installations.
+
 ### From source
 
 See [`BUILDING.md`](BUILDING.md). The Android app is normally built in CI.
@@ -51,8 +61,9 @@ the relay, and the code is the only thing carried between them. After
 confirmation, each device pins the other's keys, and every later connection
 is automatic, on LAN or WAN.
 
-**Forget a device** from the macOS device submenu, the Android device list, or
-`cosync trust remove <DEVICE_ID>`. It has to pair again afterwards.
+**Forget a device** from the macOS device submenu, the Windows device
+submenu, the Android device list, or `cosync trust remove <DEVICE_ID>`. It
+has to pair again afterwards.
 
 ## Features
 
@@ -62,21 +73,23 @@ Copy on either device and it appears on the other. Plain text only. A short
 anti-loop guard keeps a received value from being sent straight back.
 
 On Android the clipboard is also sent from the Quick Settings tile and from
-the app's **Send clipboard** button. On the Mac the menu has **Send
-Clipboard**.
+the app's **Send clipboard** button. The macOS and Windows device submenus
+have **Send Clipboard**.
 
 ### Share
 
 Send files, text or URLs:
 
-* macOS: device submenu → **Send File...**.
+* macOS: device submenu → **Send File...**, **Send Text...**, **Send URL...**.
+* Windows: device submenu → **Send File...**, **Send Text...**, **Send URL...**.
 * Android: the share box in the app, the system share sheet
   (`ACTION_SEND`), or the file picker.
-* Headless: `cosync send <DEVICE> <FILE>` while `cosync run` is active.
+* Headless: `cosync send <DEVICE> <FILE>` on Unix while `cosync run` is active.
 
 Files are streamed in chunks over the existing session, flow-controlled, and
 verified with SHA-256 before they are moved into place. Incoming files land in
-`Downloads/cosystem` on both platforms.
+`Downloads/cosystem` on all platforms. Received text and URLs are copied to
+the Windows clipboard and shown as a tray notification.
 
 ### Notifications
 
@@ -84,7 +97,9 @@ Android notifications are mirrored to the Mac. Enable **Notification
 access** for CoSync in Android settings when you first want mirroring; the
 Android system setting is the authority, the app cannot grant it itself. The
 Mac can also post a notification to Android, and a reply typed on the phone
-comes back to the Mac.
+comes back to the Mac. On Windows, mirrored notifications and pings appear as
+tray balloon notifications; the Windows tray app does not post notifications
+to other devices yet.
 
 ### Media control
 
@@ -114,14 +129,15 @@ events, so the app asks once.
 
 ## Where CoSync keeps its data
 
-| Item | macOS | Android | Linux |
-|---|---|---|---|
-| Identity and trust store | `~/Library/Application Support/cosync` | app-private storage | `~/.local/share/cosync` |
-| Received files | `~/Downloads/cosystem` | `Downloads/cosystem` | `~/Downloads/cosystem` |
+| Item | macOS | Windows | Android | Linux |
+|---|---|---|---|---|
+| Identity and trust store | `~/Library/Application Support/cosync` | `%LOCALAPPDATA%\cosync` | app-private storage | `~/.local/share/cosync` |
+| Received files | `~/Downloads/cosystem` | `%USERPROFILE%\Downloads\cosystem` | `Downloads/cosystem` | `~/Downloads/cosystem` |
 
 `COSYNC_DATA_DIR` and `COSYNC_DOWNLOAD_DIR` override the locations. The
-identity file is `identity.key` (mode `0600`) and the pins live in
-`trust.store`.
+identity file is `identity.key` (mode `0600` on Unix; under the user's
+profile ACL on Windows), the pins live in `trust.store`, and the Windows tray
+app writes its log to `CoSync.log` in the data directory.
 
 To reset a device completely, quit CoSync and delete the data directory. You
 lose the identity and all pairings; other devices will see a new device.
@@ -133,10 +149,13 @@ lose the identity and all pairings; other devices will see a new device.
 * **Android** – the app can check for a new APK, download it and hand it to the
   system installer (the `REQUEST_INSTALL_PACKAGES` permission). Android asks
   for confirmation, and may ask you to allow installs from this app once.
+* **Windows** – no in-app updater yet; quit the tray app, replace the `.exe`
+  with the new release and start it again. The identity and pairings in
+  `%LOCALAPPDATA%\cosync` are kept.
 
-Both updaters read GitHub Releases: the Android one targets `AldaniP/cosync`,
-the macOS one uses the repository in `Cargo.toml` (`COSYNC_UPDATE_REPO`
-overrides it for testing).
+The macOS and Android updaters read GitHub Releases: the Android one targets
+`AldaniP/cosync`, the macOS one uses the repository in `Cargo.toml`
+(`COSYNC_UPDATE_REPO` overrides it for testing).
 
 Updates only install over the old app when the signing key is unchanged. For
 Android that means the release key must stay the same forever; see
@@ -151,7 +170,7 @@ are on the same LAN.
 
 **Pairing works but transfers stall.** Check that outbound TLS on port 8883 is
 allowed when you are not on the same LAN. On the LAN, check the macOS firewall
-prompt for incoming connections.
+prompt (or Windows Defender Firewall) for incoming connections.
 
 **The pairing code does not match.** Do not confirm. One of the devices is not
 the one you think it is, or something is intercepting the exchange. Reject and

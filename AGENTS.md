@@ -8,7 +8,7 @@ Baca dokumen ini, `proto/SPEC.md` (spesifikasi protokol yang normatif) dan `docs
 
 ## 1. Gambaran Umum Proyek (Project Overview)
 
-**CoSync** adalah aplikasi sinkronisasi perangkat lintas jaringan (**macOS** Intel `x86_64` & **Android** `arm64-v8a`) berbasis **Rust** untuk:
+**CoSync** adalah aplikasi sinkronisasi perangkat lintas jaringan (**macOS** Intel `x86_64`, **Android** `arm64-v8a`, & **Windows** `x86_64`) berbasis **Rust** untuk:
 1. **Sinkronisasi Clipboard 2 Arah** (`cosync.clipboard.*`)
 2. **Berbagi File, URL, dan Teks** (`cosync.share.*`)
 3. **Mirroring & Balas Notifikasi** (`cosync.notification.*`)
@@ -27,6 +27,7 @@ find my phone (`cosync.findmyphone.request`) dan lock (`cosync.lock`).
   - **CLI/Daemon (`cosync-daemon`):** Binary headless untuk CLI/server.
   - **macOS (`cosync-macos`):** Native Menu Bar Daemon murni di Rust, digambar langsung dengan AppKit via `objc2` (`NSStatusBar` + `NSMenu`). **Jangan** menambahkan `tray-icon`/`muda` (menarik toolkit windowing besar), Tauri, Electron, atau frontend web (`node_modules`).
   - **Android (`android/`):** Thin Kotlin Shell (`ForegroundService`, `NotificationListenerService`, `TileService`, `Share Intent`, `DeviceAdmin`, updater in-app) yang memanggil `libcosync_core.so` (`cdylib`) melalui **JNI**.
+  - **Windows (`windows/cosync-windows`):** Native tray app murni Rust dengan API Win32 via `windows-sys` (ikon tray + menu popup, clipboard, dialog, balloon notification). **Jangan** menambahkan `tray-icon`/`muda`, Tauri, Electron, atau WebView. Status saat ini: Windows–iPhone MVP (pairing, LAN/WAN, clipboard, share file/teks/URL, ping, notifikasi lokal).
 - **Lisensi & Kepatuhan Clean-Room:**
   - Lisensi proyek: **MIT OR Apache-2.0**.
   - Folder `_analysis/` berisi artefak riset KDE Connect (berlisensi GPL). **DILARANG KERAS** menyalin kode C++/Java/Kotlin dari `_analysis/` ke dalam kode sumber CoSync, dan **jangan pernah** melakukan `git add` pada `_analysis/`.
@@ -116,7 +117,7 @@ cosystem/
 │   └── cosync-daemon/            # CLI headless & background daemon (`cosync`)
 ├── android/                      # Thin Kotlin shell + Gradle (README di dalam)
 ├── macos/                        # macOS Menu Bar app (AppKit via objc2)
-├── windows/                      # Placeholder untuk front end Windows
+├── windows/                      # Native Win32 tray app (Rust + windows-sys)
 ├── ios/                          # Placeholder untuk front end iOS
 ├── proto/                        # Spesifikasi protokol & vektor uji (SPEC.md, README.md)
 └── _analysis/                    # [JANGAN DI-COMMIT] Referensi analisis clean-room
@@ -281,10 +282,12 @@ ada.
   - `engine/cosync-daemon/AGENTS.md` - CLI/daemon headless dan IPC.
 - `android/AGENTS.md` - shell Kotlin tipis, JNI, layanan Android, UI.
 - `macos/AGENTS.md` - menu bar app AppKit via objc2.
+- `windows/AGENTS.md` - tray app Win32 via windows-sys, aksi menu, clipboard,
+  dialog, notifikasi balloon.
 - `proto/AGENTS.md` - spesifikasi protokol normatif dan vektor uji.
 - `docs/AGENTS.md` - dokumentasi proyek.
 - `scripts/AGENTS.md` - skrip build/dev/demo.
 - `.github/AGENTS.md` - CI, rilis, dan template kolaborasi.
 
-`windows/` dan `ios/` belum punya child DOX: keduanya placeholder tanpa kode
-(dijelaskan di `README.md` masing-masing).
+`ios/` belum punya child DOX: masih placeholder tanpa kode (dijelaskan di
+`README.md` di dalamnya).
